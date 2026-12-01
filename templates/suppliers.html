@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Suppliers{% endblock %}
+{% block content %}
+<div class="row g-3">
+<div class="col-lg-7"><div class="card p-3"><h5>Suppliers</h5>
+<table class="table table-sm"><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Email</th></tr></thead><tbody>
+{% for s in suppliers %}<tr><td>{{ s.supplier_id }}</td><td>{{ s.name }}</td><td>{{ s.phone or '' }}</td><td>{{ s.email or '' }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% if session.role == 'ADMIN' %}
+<div class="col-lg-5"><div class="card p-3"><h5>Add supplier</h5>
+{{ err(errors,'_form') }}
+<form method="post" novalidate>
+  {{ csrf() }}
+  <label class="form-label">Name {{ req() }}</label>
+  <input class="form-control{{ inv(errors,'name') }}" name="name" value="{{ form.name or '' }}" required minlength="2" maxlength="120">
+  {{ err(errors,'name') }}
+  <label class="form-label mt-2">Phone</label>
+  <input class="form-control{{ inv(errors,'phone') }}" name="phone" type="tel" value="{{ form.phone or '' }}" maxlength="20" pattern="\+?[0-9 \-]{7,20}" placeholder="+91-80-4000-1111">
+  {{ err(errors,'phone') }}
+  <label class="form-label mt-2">E-mail</label>
+  <input class="form-control{{ inv(errors,'email') }}" name="email" type="email" value="{{ form.email or '' }}" maxlength="120">
+  {{ err(errors,'email') }}
+  <div class="form-text">Give at least a phone number or an e-mail address.</div>
+  <button class="btn btn-primary mt-3">Add supplier</button>
+</form></div></div>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,178 @@
+"""Server-side validation (layer 2 of 3).
+
+One validate_* function per form. Each returns (clean_values, errors) where
+errors maps field name -> message. The browser checks (layer 1) can be
+bypassed, and the database constraints (layer 3) are the final guarantee;
+these checks give the user a clear message for every wrong field at once.
+"""
+import re
+from datetime import date
+
+CATEGORIES = ("Resistor", "Capacitor", "IC", "LED", "Transistor", "Other")
+MAX_QTY = 100000
+
+RE_USERNAME = re.compile(r"^[a-z][a-z0-9_]{2,49}$")
+RE_PART = re.compile(r"^[A-Z0-9][A-Z0-9.-]{2,49}$")
+RE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,&()/+%'-]*$")
+RE_PHONE = re.compile(r"^\+?[0-9 -]{7,20}$")
+RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$")
+
+
+def _int(v):
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _date(v):
+    try:
+        return date.fromisoformat(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def validate_login(f):
+    errors, username, password = {}, f.get("username", "").strip().lower(), f.get("password", "")
+    if not username or len(username) > 50:
+        errors["username"] = "Enter your username."
+    if not password:
+        errors["password"] = "Enter your password."
+    return {"username": username, "password": password}, errors
+
+
+def validate_component(f):
+    e = {}
+    pn = f.get("part_number", "").strip().upper()
+    name = " ".join(f.get("name", "").split())
+    cat = f.get("category", "")
+    rl = _int(f.get("reorder_level"))
+    if not RE_PART.match(pn):
+        e["part_number"] = "3–50 characters: capital letters, digits, '.' and '-' only (e.g. RES-10K-0805)."
+    if not 3 <= len(name) <= 120:
+        e["name"] = "Name must be 3–120 characters."
+    elif not RE_NAME.match(name):
+        e["name"] = "Name may contain letters, digits, spaces and . , & ( ) / + % ' - only."
+    if cat not in CATEGORIES:
+        e["category"] = "Choose a category from the list."
+    if rl is None:
+        e["reorder_level"] = "Reorder level must be a whole number."
+    elif not 0 <= rl <= MAX_QTY:
+        e["reorder_level"] = f"Reorder level must be between 0 and {MAX_QTY}."
+    return {"part_number": pn, "name": name, "category": cat, "reorder_level": rl}, e
+
+
+def validate_supplier(f):
+    e = {}
+    name = " ".join(f.get("name", "").split())
+    phone = f.get("phone", "").strip()
+    email = f.get("email", "").strip().lower()
+    if not 2 <= len(name) <= 120 or not RE_NAME.match(name):
+        e["name"] = "Name must be 2–120 characters (letters, digits, spaces, . , & -)."
+    if phone and not RE_PHONE.match(phone):
+        e["phone"] = "Phone must be 7–20 digits; '+', spaces and '-' allowed."
+    if email and (len(email) > 120 or not RE_EMAIL.match(email)):
+        e["email"] = "Enter a valid e-mail address."
+    if not phone and not email:
+        e["phone"] = "Give at least a phone number or an e-mail address."
+    return {"name": name, "phone": phone, "email": email}, e
+
+
+def validate_movement(f, component_ids, project_ids, today=None):
+    today = today or date.today()
+    e = {}
+    cid, pid = _int(f.get("component_id")), f.get("project_id") or None
+    mtype, qty, d = f.get("type"), _int(f.get("qty")), _date(f.get("moved_on") or today.isoformat())
+    if cid not in component_ids:
+        e["component_id"] = "Choose a component from the list."
+    if mtype not in ("IN", "OUT"):
+        e["type"] = "Type must be IN or OUT."
+    if qty is None or not 1 <= qty <= MAX_QTY:
+        e["qty"] = f"Quantity must be a whole number from 1 to {MAX_QTY}."
+    if pid is not None:
+        pid = _int(pid)
+        if pid not in project_ids:
+            e["project_id"] = "Choose a project from the list or leave it blank."
+    if d is None:
+        e["moved_on"] = "Enter a valid date."
+    elif d > today:
+        e["moved_on"] = "Movement date cannot be in the future."
+    elif d.year < 2020:
+        e["moved_on"] = "Movement date is too far in the past."
+    return {"component_id": cid, "project_id": pid, "type": mtype, "qty": qty, "moved_on": d}, e
+
+
+def validate_po(f, supplier_ids, today=None):
+    today = today or date.today()
+    e = {}
+    sid, od, pd = _int(f.get("supplier_id")), _date(f.get("order_date")), _date(f.get("promised_date"))
+    if sid not in supplier_ids:
+        e["supplier_id"] = "Choose a supplier from the list."
+    if od is None:
+        e["order_date"] = "Enter a valid order date."
+    elif od > today:
+        e["order_date"] = "Order date cannot be in the future."
+    if pd is None:
+        e["promised_date"] = "Enter the promised delivery date."
+    elif od and pd < od:
+        e["promised_date"] = "Promised date cannot be before the order date."
+    return {"supplier_id": sid, "order_date": od, "promised_date": pd}, e
+
+
+def validate_po_item(f, component_ids):
+    e = {}
+    cid, qty = _int(f.get("component_id")), _int(f.get("quantity"))
+    if cid not in component_ids:
+        e["component_id"] = "Choose a component from the list."
+    if qty is None or not 1 <= qty <= MAX_QTY:
+        e["quantity"] = f"Quantity must be a whole number from 1 to {MAX_QTY}."
+    return {"component_id": cid, "quantity": qty}, e
+
+
+def validate_delivery(f, order_date, n_items, today=None):
+    today = today or date.today()
+    e = {}
+    d = _date(f.get("delivered_date") or today.isoformat())
+    if n_items == 0:
+        e["delivered_date"] = "Add at least one item before marking the order delivered."
+    elif d is None:
+        e["delivered_date"] = "Enter a valid delivery date."
+    elif d < order_date:
+        e["delivered_date"] = "Delivery date cannot be before the order date."
+    elif d > today:
+        e["delivered_date"] = "Delivery date cannot be in the future."
+    return {"delivered_date": d}, e
+
+
+def validate_search(q):
+    q = " ".join((q or "").split())
+    if len(q) > 100:
+        return q[:100], {"q": "Search text is limited to 100 characters."}
+    return q, {}
+
+
+# --------------------------------------------------------------- layer 3 -> UI
+CONSTRAINT_MESSAGES = {
+    "uq_component_part_number": ("part_number", "A component with this part number already exists."),
+    "chk_reorder_nonneg": ("reorder_level", "Reorder level cannot be negative."),
+    "chk_part_number_format": ("part_number", "Part number format is not allowed by the database."),
+    "chk_category": ("category", "Category is not one of the allowed values."),
+    "chk_supplier_email": ("email", "Enter a valid e-mail address."),
+    "chk_supplier_phone": ("phone", "Phone must be 7–20 digits; '+', spaces and '-' allowed."),
+    "chk_po_dates": ("promised_date", "Promised date cannot be before the order date."),
+    "chk_po_delivered": ("delivered_date", "Delivery date cannot be before the order date."),
+    "chk_po_status_delivered": ("delivered_date", "A delivered order must have a delivery date."),
+    "chk_poi_qty": ("quantity", "Quantity must be greater than zero."),
+    "chk_sm_qty": ("qty", "Quantity must be greater than zero."),
+    "fk_sm_component": ("component_id", "That component no longer exists."),
+    "fk_poi_component": ("component_id", "That component no longer exists."),
+}
+
+
+def db_error_message(err):
+    """Translate a mysql.connector error into (field, plain message)."""
+    msg = getattr(err, "msg", str(err))
+    for name, (field, text) in CONSTRAINT_MESSAGES.items():
+        if f"'{name}'" in msg or f".{name}'" in msg or f"`{name}`" in msg:
+            return field, text
+    return None, "The database rejected this change. Please check the values and try again."

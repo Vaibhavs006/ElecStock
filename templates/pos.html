@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Purchase orders{% endblock %}
+{% block content %}
+<div class="row g-3">
+<div class="col-lg-4"><div class="card p-3"><h5>New purchase order</h5>
+<form method="post" novalidate>
+  {{ csrf() }}
+  {{ err(errors,'_form') }}
+  <label class="form-label">Supplier {{ req() }}</label>
+  <select class="form-select{{ inv(errors,'supplier_id') }}" name="supplier_id" required>{% for s in suppliers %}<option value="{{ s.supplier_id }}" {{ 'selected' if form.supplier_id == s.supplier_id }}>{{ s.name }}</option>{% endfor %}</select>
+  {{ err(errors,'supplier_id') }}
+  <label class="form-label mt-2">Order date {{ req() }}</label>
+  <input class="form-control{{ inv(errors,'order_date') }}" type="date" name="order_date" max="{{ today }}" value="{{ request.form.order_date if errors else today }}" required>
+  {{ err(errors,'order_date') }}
+  <label class="form-label mt-2">Promised date {{ req() }}</label>
+  <input class="form-control{{ inv(errors,'promised_date') }}" type="date" name="promised_date" value="{{ request.form.promised_date if errors else '' }}" required>
+  {{ err(errors,'promised_date') }}
+  <button class="btn btn-primary mt-3">Create &amp; add items</button>
+</form></div></div>
+<div class="col-lg-8"><div class="card p-3"><h5>Purchase orders</h5>
+<table class="table table-sm"><thead><tr><th>PO</th><th>Supplier</th><th>Ordered</th><th>Promised</th><th>Delivered</th><th>Status</th><th class="text-end">Items</th></tr></thead><tbody>
+{% for p in pos %}<tr><td><a href="{{ url_for('po_detail', po_id=p.po_id) }}">#{{ p.po_id }}</a></td><td>{{ p.supplier }}</td><td>{{ p.order_date }}</td><td>{{ p.promised_date }}</td>
+<td>{{ p.delivered_date or '—' }}</td><td><span class="badge {{ 'bg-warning text-dark' if p.status=='OPEN' else 'bg-secondary' }}">{{ p.status }}</span></td><td class="text-end">{{ p.n_items }} / {{ p.total_qty }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+</div>
+{% endblock %}

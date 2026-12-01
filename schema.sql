@@ -1,0 +1,291 @@
+-- =====================================================================
+-- Inventory Management System for Electrical Components
+-- MySQL 8+ DDL: tables (3NF), views, triggers, stored procedure
+-- =====================================================================
+DROP DATABASE IF EXISTS inventory_db;
+CREATE DATABASE inventory_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+USE inventory_db;
+
+-- ---------------------------------------------------------------------
+-- TABLES
+-- ---------------------------------------------------------------------
+CREATE TABLE APP_USER (
+    user_id       INT AUTO_INCREMENT PRIMARY KEY,
+    username      VARCHAR(50)  NOT NULL UNIQUE,
+    role          ENUM('ADMIN','MEMBER') NOT NULL DEFAULT 'MEMBER',
+    password_hash VARCHAR(255) NOT NULL,
+    failed_logins INT NOT NULL DEFAULT 0,
+    locked_until  DATETIME NULL,
+    CONSTRAINT chk_username_format CHECK (REGEXP_LIKE(username, '^[a-z][a-z0-9_]{2,49}$')),
+    CONSTRAINT chk_password_hashed CHECK (password_hash LIKE 'scrypt:%' OR password_hash LIKE 'pbkdf2:%'),
+    CONSTRAINT chk_failed_logins CHECK (failed_logins BETWEEN 0 AND 100)
+);
+
+CREATE TABLE COMPONENT (
+    component_id  INT AUTO_INCREMENT PRIMARY KEY,
+    part_number   VARCHAR(50)  NOT NULL,
+    name          VARCHAR(120) NOT NULL,
+    category      VARCHAR(40)  NOT NULL,
+    reorder_level INT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_component_part_number UNIQUE (part_number),
+    CONSTRAINT chk_reorder_nonneg CHECK (reorder_level >= 0),
+    CONSTRAINT chk_part_number_format CHECK (REGEXP_LIKE(part_number, '^[A-Z0-9][A-Z0-9.-]{2,49}$', 'c')),
+    CONSTRAINT chk_category CHECK (category IN ('Resistor','Capacitor','IC','LED','Transistor','Other'))
+);
+
+CREATE TABLE SUPPLIER (
+    supplier_id INT AUTO_INCREMENT PRIMARY KEY,
+    name        VARCHAR(120) NOT NULL,
+    phone       VARCHAR(30),
+    email       VARCHAR(120),
+    CONSTRAINT chk_supplier_email CHECK (email IS NULL OR email = '' OR REGEXP_LIKE(email, '^[^@ ]+@[^@ ]+[.][a-z]{2,}$')),
+    CONSTRAINT chk_supplier_phone CHECK (phone IS NULL OR phone = '' OR REGEXP_LIKE(phone, '^[+]?[0-9 -]{7,20}$'))
+);
+
+CREATE TABLE COMPONENT_SUPPLIER (
+    component_id INT NOT NULL,
+    supplier_id  INT NOT NULL,
+    unit_price   DECIMAL(10,2) NOT NULL,
+    PRIMARY KEY (component_id, supplier_id),
+    CONSTRAINT fk_cs_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id) ON DELETE CASCADE,
+    CONSTRAINT fk_cs_supplier  FOREIGN KEY (supplier_id)  REFERENCES SUPPLIER(supplier_id)  ON DELETE CASCADE,
+    CONSTRAINT chk_price_pos CHECK (unit_price > 0)
+);
+
+CREATE TABLE PROJECT (
+    project_id    INT AUTO_INCREMENT PRIMARY KEY,
+    name          VARCHAR(120) NOT NULL,
+    team          VARCHAR(80),
+    deadline_date DATE NOT NULL
+);
+
+CREATE TABLE PURCHASE_ORDER (
+    po_id          INT AUTO_INCREMENT PRIMARY KEY,
+    supplier_id    INT NOT NULL,
+    order_date     DATE NOT NULL,
+    promised_date  DATE NOT NULL,
+    delivered_date DATE NULL,
+    status         ENUM('OPEN','DELIVERED','CANCELLED') NOT NULL DEFAULT 'OPEN',
+    CONSTRAINT fk_po_supplier FOREIGN KEY (supplier_id) REFERENCES SUPPLIER(supplier_id),
+    CONSTRAINT chk_po_dates CHECK (promised_date >= order_date),
+    CONSTRAINT chk_po_delivered CHECK (delivered_date IS NULL OR delivered_date >= order_date),
+    CONSTRAINT chk_po_status_delivered CHECK ((status = 'DELIVERED') = (delivered_date IS NOT NULL))
+);
+
+CREATE TABLE PO_ITEM (
+    po_id        INT NOT NULL,
+    component_id INT NOT NULL,
+    quantity     INT NOT NULL,
+    PRIMARY KEY (po_id, component_id),
+    CONSTRAINT fk_poi_po        FOREIGN KEY (po_id)        REFERENCES PURCHASE_ORDER(po_id) ON DELETE CASCADE,
+    CONSTRAINT fk_poi_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id),
+    CONSTRAINT chk_poi_qty CHECK (quantity > 0)
+);
+
+CREATE TABLE STOCK_MOVEMENT (
+    movement_id  INT AUTO_INCREMENT PRIMARY KEY,
+    component_id INT NOT NULL,
+    po_id        INT NULL,
+    project_id   INT NULL,
+    type         ENUM('IN','OUT') NOT NULL,
+    qty          INT NOT NULL,
+    moved_on     DATE NOT NULL,
+    recorded_by  INT NOT NULL,
+    status       ENUM('OK','REJECTED') NOT NULL DEFAULT 'OK',
+    CONSTRAINT fk_sm_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id),
+    CONSTRAINT fk_sm_po        FOREIGN KEY (po_id)        REFERENCES PURCHASE_ORDER(po_id),
+    CONSTRAINT fk_sm_project   FOREIGN KEY (project_id)   REFERENCES PROJECT(project_id),
+    CONSTRAINT fk_sm_user      FOREIGN KEY (recorded_by)  REFERENCES APP_USER(user_id),
+    CONSTRAINT chk_sm_qty CHECK (qty > 0),
+    INDEX idx_sm_comp_date (component_id, moved_on)
+);
+
+CREATE TABLE FORECAST (
+    component_id      INT NOT NULL,
+    forecast_month    DATE NOT NULL,           -- first day of the month
+    predicted_qty     DECIMAL(10,2) NOT NULL,
+    is_seasonal_spike BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (component_id, forecast_month),
+    CONSTRAINT fk_fc_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id) ON DELETE CASCADE
+);
+
+CREATE TABLE AUDIT_LOG (
+    log_id     BIGINT AUTO_INCREMENT PRIMARY KEY,
+    table_name VARCHAR(40) NOT NULL,
+    row_id     VARCHAR(40) NOT NULL,
+    action     VARCHAR(200) NOT NULL,
+    changed_by INT NULL,
+    changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_audit_user FOREIGN KEY (changed_by) REFERENCES APP_USER(user_id)
+);
+
+-- ---------------------------------------------------------------------
+-- VIEWS
+-- ---------------------------------------------------------------------
+CREATE VIEW v_current_stock AS
+SELECT c.component_id, c.part_number, c.name, c.category, c.reorder_level,
+       COALESCE(SUM(CASE WHEN m.status='OK' AND m.type='IN'  THEN m.qty END),0)
+     - COALESCE(SUM(CASE WHEN m.status='OK' AND m.type='OUT' THEN m.qty END),0) AS on_hand
+FROM COMPONENT c
+LEFT JOIN STOCK_MOVEMENT m ON m.component_id = c.component_id
+GROUP BY c.component_id, c.part_number, c.name, c.category, c.reorder_level;
+
+CREATE VIEW v_low_stock AS
+SELECT * FROM v_current_stock WHERE on_hand <= reorder_level;
+
+CREATE VIEW v_supplier_reliability AS
+SELECT s.supplier_id, s.name,
+       COUNT(po.po_id)                                   AS delivered_orders,
+       ROUND(AVG(DATEDIFF(po.delivered_date, po.promised_date)),2) AS avg_delay_days,
+       SUM(po.delivered_date <= po.promised_date)        AS on_time_orders
+FROM SUPPLIER s
+LEFT JOIN PURCHASE_ORDER po
+       ON po.supplier_id = s.supplier_id AND po.delivered_date IS NOT NULL
+GROUP BY s.supplier_id, s.name;
+
+-- ---------------------------------------------------------------------
+-- TRIGGERS
+-- The app sets @app_user_id per connection so AFTER triggers know "who".
+-- ---------------------------------------------------------------------
+DELIMITER $$
+
+-- 1. Integrity: an OUT larger than on-hand stock is stored as REJECTED
+CREATE TRIGGER trg_stock_before_insert
+BEFORE INSERT ON STOCK_MOVEMENT
+FOR EACH ROW
+BEGIN
+    DECLARE v_on_hand INT;
+    IF NEW.type = 'OUT' THEN
+        SELECT COALESCE(SUM(CASE WHEN type='IN' THEN qty ELSE -qty END),0)
+          INTO v_on_hand
+          FROM STOCK_MOVEMENT
+         WHERE component_id = NEW.component_id AND status = 'OK';
+        IF NEW.qty > v_on_hand THEN
+            SET NEW.status = 'REJECTED';
+        END IF;
+    END IF;
+END$$
+
+-- 2. Audit triggers
+CREATE TRIGGER trg_stock_after_insert
+AFTER INSERT ON STOCK_MOVEMENT
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('STOCK_MOVEMENT', NEW.movement_id,
+            CONCAT('INSERT ',NEW.type,' qty=',NEW.qty,' comp=',NEW.component_id,' status=',NEW.status),
+            NEW.recorded_by);
+END$$
+
+CREATE TRIGGER trg_stock_after_update
+AFTER UPDATE ON STOCK_MOVEMENT
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('STOCK_MOVEMENT', NEW.movement_id,
+            CONCAT('UPDATE status ',OLD.status,'->',NEW.status,' qty ',OLD.qty,'->',NEW.qty),
+            COALESCE(@app_user_id, NEW.recorded_by));
+END$$
+
+CREATE TRIGGER trg_component_after_insert
+AFTER INSERT ON COMPONENT
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('COMPONENT', NEW.component_id, CONCAT('INSERT ',NEW.part_number), @app_user_id);
+END$$
+
+CREATE TRIGGER trg_component_after_update
+AFTER UPDATE ON COMPONENT
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('COMPONENT', NEW.component_id,
+            CONCAT('UPDATE ',NEW.part_number,' reorder ',OLD.reorder_level,'->',NEW.reorder_level),
+            @app_user_id);
+END$$
+
+CREATE TRIGGER trg_po_after_insert
+AFTER INSERT ON PURCHASE_ORDER
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PURCHASE_ORDER', NEW.po_id, CONCAT('INSERT supplier=',NEW.supplier_id,' status=',NEW.status), @app_user_id);
+END$$
+
+CREATE TRIGGER trg_po_after_update
+AFTER UPDATE ON PURCHASE_ORDER
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PURCHASE_ORDER', NEW.po_id,
+            CONCAT('UPDATE status ',OLD.status,'->',NEW.status,
+                   ' delivered=',COALESCE(NEW.delivered_date,'NULL')),
+            @app_user_id);
+END$$
+
+-- login lockout / unlock events (password_hash is never written to the log)
+CREATE TRIGGER trg_user_after_update
+AFTER UPDATE ON APP_USER
+FOR EACH ROW
+BEGIN
+    IF NOT (OLD.locked_until <=> NEW.locked_until) THEN
+        INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+        VALUES ('APP_USER', NEW.user_id,
+                IF(NEW.locked_until IS NULL, CONCAT('UNLOCK ',NEW.username),
+                   CONCAT('LOCKED ',NEW.username,' until ',NEW.locked_until,' after ',NEW.failed_logins,' failed logins')),
+                @app_user_id);
+    END IF;
+END$$
+
+-- ---------------------------------------------------------------------
+-- STORED PROCEDURE: 3-month moving average + deadline seasonality
+-- Forecasts the month after the latest month with OK movements.
+-- ---------------------------------------------------------------------
+CREATE PROCEDURE sp_forecast_component(IN p_component_id INT)
+BEGIN
+    DECLARE v_last_month   DATE;
+    DECLARE v_target_month DATE;
+    DECLARE v_avg          DECIMAL(10,2);
+    DECLARE v_spike        BOOLEAN DEFAULT FALSE;
+    DECLARE c_factor       DECIMAL(4,2) DEFAULT 1.30;
+
+    -- latest month in the data set (global, so every component forecasts the same month)
+    SELECT DATE_FORMAT(MAX(moved_on), '%Y-%m-01') INTO v_last_month FROM STOCK_MOVEMENT;
+    IF v_last_month IS NULL THEN
+        SET v_last_month = DATE_FORMAT(CURDATE(), '%Y-%m-01');
+    END IF;
+    SET v_target_month = DATE_ADD(v_last_month, INTERVAL 1 MONTH);
+
+    -- optional override: SET @forecast_month = '2026-07-01' before CALL to forecast/backtest any month
+    IF @forecast_month IS NOT NULL THEN
+        SET v_target_month = DATE_FORMAT(@forecast_month, '%Y-%m-01');
+        SET v_last_month   = DATE_SUB(v_target_month, INTERVAL 1 MONTH);
+    END IF;
+
+    -- average OUT over the 3 full months ending at v_last_month (missing months count as 0)
+    SELECT COALESCE(SUM(qty),0) / 3 INTO v_avg
+      FROM STOCK_MOVEMENT
+     WHERE component_id = p_component_id
+       AND type = 'OUT' AND status = 'OK'
+       AND moved_on >= DATE_SUB(v_last_month, INTERVAL 2 MONTH)
+       AND moved_on <  v_target_month;
+
+    -- seasonal: any project deadline within 14 days of the target month window
+    IF EXISTS (SELECT 1 FROM PROJECT
+                WHERE deadline_date BETWEEN DATE_SUB(v_target_month, INTERVAL 14 DAY)
+                                        AND DATE_ADD(LAST_DAY(v_target_month), INTERVAL 14 DAY)) THEN
+        SET v_spike = TRUE;
+        SET v_avg = v_avg * c_factor;
+    END IF;
+
+    INSERT INTO FORECAST(component_id, forecast_month, predicted_qty, is_seasonal_spike)
+    VALUES (p_component_id, v_target_month, v_avg, v_spike)
+    ON DUPLICATE KEY UPDATE predicted_qty = VALUES(predicted_qty),
+                            is_seasonal_spike = VALUES(is_seasonal_spike);
+
+    SELECT p_component_id AS component_id, v_target_month AS forecast_month,
+           v_avg AS predicted_qty, v_spike AS is_seasonal_spike;
+END$$
+
+DELIMITER ;

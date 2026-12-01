@@ -1,0 +1,40 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Stock movements{% endblock %}
+{% block content %}
+{% if result %}
+  {% if result.status == 'REJECTED' %}
+  <div class="alert alert-danger"><strong>REJECTED by trigger.</strong>
+    Tried to issue {{ result.qty }} × {{ result.part_number }}, but only {{ result.on_hand }} on hand.
+    The row was still stored (movement #{{ result.movement_id }}, status = REJECTED), so it does not count toward stock and is visible in the audit log.</div>
+  {% else %}
+  <div class="alert alert-success">Movement #{{ result.movement_id }} recorded: {{ result.type }} {{ result.qty }} × {{ result.part_number }}. On hand now {{ result.on_hand }}.</div>
+  {% endif %}
+{% endif %}
+<div class="row g-3">
+<div class="col-lg-4"><div class="card p-3"><h5>Record movement</h5>
+<form method="post" novalidate>
+  {{ csrf() }}
+  {{ err(errors,'_form') }}
+  <label class="form-label">Component {{ req() }}</label>
+  <select class="form-select{{ inv(errors,'component_id') }}" name="component_id" required>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if form.component_id == c.component_id }}>{{ c.part_number }} (on hand {{ c.on_hand }})</option>{% endfor %}</select>
+  {{ err(errors,'component_id') }}
+  <label class="form-label mt-2">Type {{ req() }}</label>
+  <select class="form-select{{ inv(errors,'type') }}" name="type" required><option {{ 'selected' if form.type == 'OUT' }}>OUT</option><option {{ 'selected' if form.type == 'IN' }}>IN</option></select>
+  {{ err(errors,'type') }}
+  <label class="form-label mt-2">Quantity {{ req() }}</label>
+  <input class="form-control{{ inv(errors,'qty') }}" type="number" name="qty" min="1" max="100000" step="1" value="{{ request.form.qty if errors else '' }}" required>
+  {{ err(errors,'qty') }}
+  <label class="form-label mt-2">Project (optional)</label>
+  <select class="form-select{{ inv(errors,'project_id') }}" name="project_id"><option value="">—</option>{% for p in projects %}<option value="{{ p.project_id }}" {{ 'selected' if form.project_id == p.project_id }}>{{ p.name }} ({{ p.deadline_date }})</option>{% endfor %}</select>
+  {{ err(errors,'project_id') }}
+  <label class="form-label mt-2">Date {{ req() }}</label>
+  <input class="form-control{{ inv(errors,'moved_on') }}" type="date" name="moved_on" max="{{ today }}" value="{{ request.form.moved_on if errors else today }}" required>
+  {{ err(errors,'moved_on') }}
+  <button class="btn btn-primary mt-3">Record</button>
+</form></div></div>
+<div class="col-lg-8"><div class="card p-3"><h5>Recent movements</h5>
+<table class="table table-sm"><thead><tr><th>#</th><th>Date</th><th>Part</th><th>Type</th><th class="text-end">Qty</th><th>Status</th><th>By</th></tr></thead><tbody>
+{% for m in recent %}<tr><td>{{ m.movement_id }}</td><td>{{ m.moved_on }}</td><td>{{ m.part_number }}</td><td>{{ m.type }}</td><td class="text-end">{{ m.qty }}</td>
+<td>{% if m.status == 'REJECTED' %}<span class="badge bg-danger">REJECTED</span>{% else %}<span class="badge bg-success">OK</span>{% endif %}</td><td>{{ m.username }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+</div>
+{% endblock %}

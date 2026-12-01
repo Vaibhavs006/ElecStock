@@ -1,0 +1,5 @@
+{# Shared form helpers: CSRF hidden field, invalid-field class and inline error text #}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro inv(errors, name) %}{{ ' is-invalid' if errors and errors.get(name) }}{% endmacro %}
+{% macro err(errors, name) %}{% if errors and errors.get(name) %}<div class="invalid-feedback d-block">{{ errors[name] }}</div>{% endif %}{% endmacro %}
+{% macro req() %}<span class="text-danger">*</span>{% endmacro %}
