@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% block title %}{{ c.part_number }}{% endblock %}
+{% block content %}
+<div class="row g-3">
+<div class="col-lg-5">
+  <div class="card p-3 mb-3"><h5>{{ c.part_number }}</h5><div class="mb-2">{{ c.name }}</div>
+    <span class="text-muted small">MySQL · COMPONENT + v_current_stock</span>
+    <table class="table table-sm mt-2 mb-0">
+      <tr><td class="spec-key">Category</td><td>{{ c.category }}</td></tr>
+      <tr><td class="spec-key">On hand</td><td class="{{ 'text-danger fw-bold' if c.on_hand <= c.reorder_level }}">{{ c.on_hand }}</td></tr>
+      <tr><td class="spec-key">Reorder level</td><td>{{ c.reorder_level }}</td></tr>
+    </table></div>
+  <div class="card p-3 mb-3"><h6>Specs <span class="text-muted small">MongoDB · component_specs</span></h6>
+    {% if spec %}
+    <table class="table table-sm mb-2">{% for k, v in spec.items() if k not in ['part_number','datasheet_notes'] %}<tr><td class="spec-key">{{ k.replace('_',' ') }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
+    <div class="small"><strong>Datasheet notes:</strong> {{ spec.datasheet_notes }}</div>
+    {% else %}<div class="text-muted">No spec document in MongoDB for this part.</div>{% endif %}
+  </div>
+  <div class="card p-3"><h6>Suppliers</h6>
+    <table class="table table-sm mb-0">{% for s in suppliers %}<tr><td>{{ s.name }}</td><td class="text-end">₹{{ s.unit_price }}</td></tr>{% else %}<tr><td class="text-muted">None linked</td></tr>{% endfor %}</table></div>
+</div>
+<div class="col-lg-7"><div class="card p-3"><h6>Recent movements</h6>
+<table class="table table-sm"><thead><tr><th>Date</th><th>Type</th><th class="text-end">Qty</th><th>Status</th><th>Project</th><th>PO</th><th>By</th></tr></thead><tbody>
+{% for m in moves %}<tr><td>{{ m.moved_on }}</td><td>{{ m.type }}</td><td class="text-end">{{ m.qty }}</td>
+<td>{% if m.status=='REJECTED' %}<span class="badge bg-danger">REJECTED</span>{% else %}OK{% endif %}</td><td>{{ m.project or '' }}</td><td>{{ m.po_id or '' }}</td><td>{{ m.username }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+</div>
+{% endblock %}

@@ -1,0 +1,223 @@
+"""End-to-end browser tests (Playwright, headless Chromium) against the running app.
+
+Run on a freshly seeded database with the app running on port 5050:
+    pip install playwright && python -m playwright install chromium
+    python test_ui.py            # screenshots go to screenshots/
+"""
+import os
+import sys
+from datetime import date, timedelta
+
+from playwright.sync_api import sync_playwright
+
+BASE = os.getenv("BASE_URL", "http://127.0.0.1:5050")
+SHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screenshots")
+os.makedirs(SHOTS, exist_ok=True)
+results = []
+
+
+def check(tid, kind, desc, cond, note=""):
+    results.append((tid, kind, desc, bool(cond), note))
+
+
+def login(page, user, pw):
+    page.goto(f"{BASE}/logout")
+    page.fill("input[name=username]", user)
+    page.fill("input[name=password]", pw)
+    page.click("button:has-text('Log in')")
+
+
+def flash(page):
+    return " ".join(page.locator(".alert").all_inner_texts())
+
+
+def main():
+    today = date.today()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 1280, "height": 820})
+        page = ctx.new_page()
+
+        # ---------------- security: authentication
+        page.goto(f"{BASE}/")
+        check("UI-01", "Security", "Unauthenticated request redirects to /login", "/login" in page.url)
+
+        login(page, "member", "wrong-password")
+        m1 = flash(page)
+        login(page, "nobody_here", "whatever")
+        m2 = flash(page)
+        check("UI-02", "Security", "Wrong password and unknown user get the same generic message",
+              m1 == m2 and "Invalid username or password" in m1, f"{m1!r} / {m2!r}")
+
+        login(page, "admin' OR '1'='1", "x' OR '1'='1")
+        check("UI-03", "Security", "SQL-injection payload in login is refused as an ordinary wrong login",
+              "/login" in page.url and "Invalid username or password" in flash(page))
+
+        for _ in range(5):
+            login(page, "riya", "not-riyas-password")
+        login(page, "riya", "riya123")
+        page.screenshot(path=f"{SHOTS}/A_lockout.png")
+        check("UI-04", "Security", "5 wrong passwords lock the account; the correct password is refused while locked",
+              "locked for 15 minutes" in flash(page) and "/login" in page.url)
+
+        r = ctx.request.post(f"{BASE}/login", form={"username": "admin", "password": "admin123"})
+        check("UI-05", "Security", "POST without a CSRF token is rejected with HTTP 400", r.status == 400, str(r.status))
+
+        login(page, "admin", "admin123")
+        cookie = next(c for c in ctx.cookies() if c["name"] == "session")
+        check("UI-06", "Security", "Session cookie is HttpOnly and SameSite=Lax",
+              cookie["httpOnly"] and cookie["sameSite"] == "Lax", str(cookie))
+
+        h = ctx.request.get(f"{BASE}/").headers
+        check("UI-07", "Security", "CSP, X-Frame-Options DENY, nosniff and no-store headers are sent",
+              "frame-ancestors 'none'" in h.get("content-security-policy", "") and h.get("x-frame-options") == "DENY"
+              and h.get("x-content-type-options") == "nosniff" and h.get("cache-control") == "no-store")
+
+        page.goto(f"{BASE}/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E")
+        html = page.content()
+        check("UI-08", "Security", "Script in the search box is escaped by Jinja2, not executed",
+              "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html)
+
+        page.goto(f"{BASE}/logout")
+        page.goto(f"{BASE}/login?next=//evil.example.com")
+        page.fill("input[name=username]", "admin")
+        page.fill("input[name=password]", "admin123")
+        page.click("button:has-text('Log in')")
+        check("UI-09", "Security", "Open redirect via ?next=//evil.example.com is ignored",
+              page.url.rstrip("/") == BASE, page.url)
+
+        login(page, "member", "member123")
+        codes = [page.goto(f"{BASE}{u}").status for u in ("/components/new", "/audit", "/admin/users")]
+        check("UI-10", "Security", "MEMBER gets HTTP 403 on admin pages (add component, audit log, users)",
+              codes == [403, 403, 403], str(codes))
+
+        # ---------------- validation: component & supplier (admin)
+        login(page, "admin", "admin123")
+        page.goto(f"{BASE}/components/new")
+        page.fill("input[name=part_number]", "r1")
+        page.fill("input[name=name]", "x")
+        page.fill("input[name=reorder_level]", "-5")
+        page.click("button:has-text('Add component')")
+        n_err = page.locator(".invalid-feedback").count()
+        page.screenshot(path=f"{SHOTS}/C_component_validation.png")
+        check("UI-11", "Validation", "Component form shows all 4 field errors in one pass and keeps the values",
+              n_err == 4 and page.input_value("input[name=name]") == "x", f"{n_err} errors")
+
+        page.fill("input[name=part_number]", "RES-10K-0805")
+        page.fill("input[name=name]", "Duplicate resistor")
+        page.select_option("select[name=category]", "Resistor")
+        page.fill("input[name=reorder_level]", "10")
+        page.click("button:has-text('Add component')")
+        page.screenshot(path=f"{SHOTS}/D_duplicate_part.png")
+        check("UI-12", "Validation", "Duplicate part number is caught by the UNIQUE constraint and shown as a plain message",
+              "already exists" in page.locator(".invalid-feedback").inner_text())
+
+        page.fill("input[name=part_number]", "DIODE-1N4007")
+        page.fill("input[name=name]", "1N4007 Rectifier Diode")
+        page.select_option("select[name=category]", "Other")
+        page.fill("input[name=reorder_level]", "50")
+        page.click("button:has-text('Add component')")
+        check("UI-13", "Validation", "Valid component is saved and listed on the dashboard",
+              "DIODE-1N4007 added" in flash(page) and page.locator("text=DIODE-1N4007").count() > 0)
+
+        page.goto(f"{BASE}/suppliers")
+        page.fill("input[name=name]", "Mouser Electronics")
+        page.fill("input[name=phone]", "12ab")
+        page.fill("input[name=email]", "sales@mouser")
+        page.click("button:has-text('Add supplier')")
+        e = page.locator(".invalid-feedback").count()
+        page.fill("input[name=phone]", "+91-80-4000-9999")
+        page.fill("input[name=email]", "sales@mouser.example")
+        page.click("button:has-text('Add supplier')")
+        check("UI-14", "Validation", "Supplier phone/e-mail errors shown; corrected supplier is saved",
+              e == 2 and "Mouser Electronics added" in flash(page), f"{e} errors")
+
+        # ---------------- validation & integrity: stock movements
+        login(page, "member", "member123")
+        page.goto(f"{BASE}/movements")
+        page.fill("input[name=qty]", "0")
+        page.fill("input[name=moved_on]", (today + timedelta(days=3)).isoformat())
+        page.click("button:has-text('Record')")
+        e = page.locator(".invalid-feedback").all_inner_texts()
+        check("UI-15", "Validation", "Movement with quantity 0 and a future date shows both errors",
+              len(e) == 2 and any("future" in x for x in e), str(e))
+
+        page.select_option("select[name=component_id]", "12")  # IC-ESP32-WROOM
+        page.select_option("select[name=type]", "OUT")
+        page.fill("input[name=qty]", "500")
+        page.fill("input[name=moved_on]", today.isoformat())
+        page.click("button:has-text('Record')")
+        page.screenshot(path=f"{SHOTS}/B_rejected.png")
+        check("UI-16", "Integrity", "Over-issue (500 > on hand) is shown as REJECTED by the trigger",
+              "REJECTED by trigger" in page.locator(".alert-danger").inner_text())
+
+        page.select_option("select[name=component_id]", "1")  # RES-10K-0805
+        page.fill("input[name=qty]", "10")
+        page.click("button:has-text('Record')")
+        check("UI-17", "Integrity", "Valid OUT is recorded with status OK and stock reduced",
+              "recorded: OUT 10" in page.locator(".alert-success").inner_text())
+
+        # ---------------- purchase orders
+        page.goto(f"{BASE}/pos")
+        page.fill("input[name=order_date]", today.isoformat())
+        page.fill("input[name=promised_date]", (today - timedelta(days=2)).isoformat())
+        page.click("button:has-text('Create')")
+        page.screenshot(path=f"{SHOTS}/E_po_validation.png")
+        check("UI-18", "Validation", "PO with promised date before order date is refused",
+              "cannot be before the order date" in page.locator(".invalid-feedback").inner_text())
+
+        page.fill("input[name=promised_date]", (today + timedelta(days=7)).isoformat())
+        page.click("button:has-text('Create')")
+        po_url = page.url
+        page.click("button:has-text('Mark delivered')")
+        no_items = "at least one item" in page.locator(".invalid-feedback").inner_text()
+        page.select_option("select[name=component_id]", "12")
+        page.fill("input[name=quantity]", "40")
+        page.click("button:has-text('Add item')")
+        page.click("button:has-text('Mark delivered')")
+        delivered = "marked delivered" in flash(page)
+        page.goto(f"{BASE}/components/12")
+        check("UI-19", "Workflow", "PO cycle: delivery refused with no items; add item, deliver → IN movement booked",
+              "/pos/" in po_url and no_items and delivered and page.locator("td:has-text('IN')").count() > 0)
+
+        page.goto(f"{BASE}/search?q=motor")
+        hits = page.locator("text=result(s)").inner_text()
+        check("UI-20", "Front end", "Datasheet search 'motor' returns ranked MongoDB results joined to stock",
+              hits.startswith("4 result"), hits)
+
+        page.goto(f"{BASE}/forecast")
+        page.click("button:has-text('Run sp_forecast_component')")
+        check("UI-21", "Front end", "Forecast page runs the stored procedure and shows the seasonal flag",
+              "executed" in flash(page) and page.locator("text=SEASONAL").count() > 0)
+
+        page.goto(f"{BASE}/")
+        check("UI-22", "Front end", "Dashboard highlights low-stock components",
+              page.locator("span.badge:has-text('LOW')").count() >= 3)
+
+        # ---------------- system: unlock + audit
+        login(page, "admin", "admin123")
+        page.goto(f"{BASE}/admin/users")
+        page.screenshot(path=f"{SHOTS}/G_users_locked.png")
+        page.locator("tr:has-text('riya') button:has-text('Unlock')").click()
+        login(page, "riya", "riya123")
+        check("ST-01", "System", "Admin unlocks the locked account; the user can then sign in",
+              page.url.rstrip("/") == BASE, page.url)
+
+        login(page, "admin", "admin123")
+        page.goto(f"{BASE}/audit")
+        txt = page.locator("table").inner_text()
+        page.screenshot(path=f"{SHOTS}/F_audit.png")
+        check("ST-02", "System", "Audit log shows the lock, the unlock (by admin) and the rejected issue (by member)",
+              "LOCKED riya" in txt and "UNLOCK riya" in txt and "status=REJECTED" in txt)
+
+        browser.close()
+
+    for tid, kind, desc, ok, note in results:
+        print(f"{tid:6} {'PASS' if ok else 'FAIL'}  [{kind}] {desc}" + ("" if ok else f"  -> {note}"))
+    passed = sum(r[3] for r in results)
+    print(f"\n{passed} / {len(results)} passed")
+    sys.exit(0 if passed == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()

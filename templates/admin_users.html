@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "_form.html" import csrf %}{% block title %}Users{% endblock %}
+{% block content %}
+<div class="card p-3" style="max-width:900px"><h5>Users and account lockout</h5>
+<p class="small text-muted">Accounts lock for 15 minutes after 5 wrong passwords. Unlocking resets the counter and is written to the audit log by a trigger.</p>
+<table class="table table-sm"><thead><tr><th>ID</th><th>Username</th><th>Role</th><th class="text-end">Failed logins</th><th>Locked until</th><th></th></tr></thead><tbody>
+{% for u in users %}<tr><td>{{ u.user_id }}</td><td>{{ u.username }}</td><td><span class="badge bg-secondary">{{ u.role }}</span></td>
+<td class="text-end">{{ u.failed_logins }}</td><td>{% if u.is_locked %}<span class="badge bg-danger">LOCKED</span> {{ u.locked_until }}{% else %}—{% endif %}</td>
+<td>{% if u.is_locked or u.failed_logins %}<form method="post" class="d-inline">{{ csrf() }}<input type="hidden" name="user_id" value="{{ u.user_id }}"><button class="btn btn-sm btn-outline-primary">Unlock</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

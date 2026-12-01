@@ -1,0 +1,229 @@
+"""Database-layer tests: constraints, triggers, views, procedure, privileges, SQL injection.
+
+Run:  .venv/bin/python test_db.py
+Every test that writes runs inside a transaction that is rolled back, so the
+seeded data is left unchanged.
+"""
+import mysql.connector
+from werkzeug.security import generate_password_hash
+
+from db import MYSQL_CFG
+
+OWNER = dict(MYSQL_CFG, user="inv", password="inv_pass")
+WEB = dict(MYSQL_CFG, user="elec_web", password="elec_web_pass")
+REPORT = dict(MYSQL_CFG, user="elec_report", password="elec_report_pass")
+
+results = []
+
+
+def connect(cfg):
+    c = mysql.connector.connect(**cfg)
+    c.autocommit = False
+    return c
+
+
+def test(tid, category, run_as, desc):
+    def deco(fn):
+        cfg = {"owner": OWNER, "elec_web": WEB, "elec_report": REPORT}[run_as]
+        conn = connect(cfg)
+        cur = conn.cursor()
+        try:
+            fn(cur)
+            ok, note = True, ""
+        except AssertionError as e:
+            ok, note = False, str(e)
+        except mysql.connector.Error as e:
+            ok, note = False, f"unexpected DB error: {e.msg}"
+        finally:
+            conn.rollback()
+            cur.close()
+            conn.close()
+        results.append((tid, category, run_as, desc, ok, note))
+        return fn
+    return deco
+
+
+def expect_error(cur, sql, params, needle):
+    try:
+        cur.execute(sql, params)
+    except mysql.connector.Error as e:
+        assert needle.lower() in e.msg.lower(), f"wrong error: {e.msg}"
+        return e.msg
+    raise AssertionError(f"statement was accepted, expected '{needle}'")
+
+
+# ---------------------------------------------------------------- integrity & keys
+@test("T1", "Integrity & Keys", "owner", "Duplicate part_number rejected by uq_component_part_number")
+def _(cur):
+    expect_error(cur, "INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES (%s,%s,%s,%s)",
+                 ("RES-10K-0805", "Dup", "Resistor", 1), "uq_component_part_number")
+
+
+@test("T2", "Integrity & Keys", "owner", "Movement for a missing component rejected by fk_sm_component")
+def _(cur):
+    expect_error(cur, "INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (9999,'IN',5,'2026-11-01',1)",
+                 (), "fk_sm_component")
+
+
+@test("T3", "Integrity & Keys", "owner", "Duplicate PO line (po_id, component_id) rejected by composite PK")
+def _(cur):
+    cur.execute("SELECT po_id, component_id FROM PO_ITEM LIMIT 1")
+    po, comp = cur.fetchone()
+    expect_error(cur, "INSERT INTO PO_ITEM(po_id,component_id,quantity) VALUES (%s,%s,1)", (po, comp), "Duplicate entry")
+
+
+# ---------------------------------------------------------------- domain & business rules
+@test("T4", "Domain & Business Rules", "owner", "Negative reorder level rejected (chk_reorder_nonneg)")
+def _(cur):
+    expect_error(cur, "INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES ('NEW-PART-1','x y z','Other',-5)",
+                 (), "chk_reorder_nonneg")
+
+
+@test("T5", "Domain & Business Rules", "owner", "Zero quantity rejected (chk_sm_qty, chk_poi_qty)")
+def _(cur):
+    expect_error(cur, "INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (1,'IN',0,'2026-11-01',1)",
+                 (), "chk_sm_qty")
+
+
+@test("T6", "Domain & Business Rules", "owner", "Invalid supplier e-mail rejected (chk_supplier_email)")
+def _(cur):
+    expect_error(cur, "INSERT INTO SUPPLIER(name,phone,email) VALUES ('Bad Mail Co','+91 80 1234 5678','not-an-email')",
+                 (), "chk_supplier_email")
+
+
+@test("T7", "Domain & Business Rules", "owner", "Promised date before order date rejected (chk_po_dates)")
+def _(cur):
+    expect_error(cur, "INSERT INTO PURCHASE_ORDER(supplier_id,order_date,promised_date,status) VALUES (1,'2026-11-10','2026-11-01','OPEN')",
+                 (), "chk_po_dates")
+
+
+@test("T8", "Domain & Business Rules", "owner", "DELIVERED without delivered_date rejected (chk_po_status_delivered)")
+def _(cur):
+    expect_error(cur, "INSERT INTO PURCHASE_ORDER(supplier_id,order_date,promised_date,status) VALUES (1,'2026-11-01','2026-11-05','DELIVERED')",
+                 (), "chk_po_status_delivered")
+
+
+@test("T9", "Domain & Business Rules", "owner", "Lower-case part number and unknown category rejected")
+def _(cur):
+    expect_error(cur, "INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES ('res-1','x y z','Other',1)",
+                 (), "chk_part_number_format")
+    expect_error(cur, "INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES ('RES-NEW','x y z','Gadget',1)",
+                 (), "chk_category")
+
+
+@test("T10", "Domain & Business Rules", "owner", "Plain-text password rejected (chk_password_hashed); hashed one accepted")
+def _(cur):
+    expect_error(cur, "INSERT INTO APP_USER(username,role,password_hash) VALUES ('newuser','MEMBER','secret123')",
+                 (), "chk_password_hashed")
+    cur.execute("INSERT INTO APP_USER(username,role,password_hash) VALUES ('newuser','MEMBER',%s)",
+                (generate_password_hash("secret123"),))
+
+
+# ---------------------------------------------------------------- triggers
+@test("T11", "Triggers", "elec_web", "Over-issue stored as REJECTED; stock unchanged (trg_stock_before_insert)")
+def _(cur):
+    cur.execute("SELECT on_hand FROM v_current_stock WHERE component_id=12")
+    before = cur.fetchone()[0]
+    cur.execute("SET @app_user_id = 2")
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (12,'OUT',%s,'2026-11-25',2)",
+                (int(before) + 1,))
+    mid = cur.lastrowid
+    cur.execute("SELECT status FROM STOCK_MOVEMENT WHERE movement_id=%s", (mid,))
+    assert cur.fetchone()[0] == "REJECTED"
+    cur.execute("SELECT on_hand FROM v_current_stock WHERE component_id=12")
+    assert cur.fetchone()[0] == before
+
+
+@test("T12", "Triggers", "elec_web", "Every movement insert writes AUDIT_LOG with the acting user")
+def _(cur):
+    cur.execute("SET @app_user_id = 3")
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (1,'OUT',1,'2026-11-25',3)")
+    mid = cur.lastrowid
+    cur.execute("SELECT changed_by, action FROM AUDIT_LOG WHERE table_name='STOCK_MOVEMENT' AND row_id=%s", (str(mid),))
+    who, action = cur.fetchone()
+    assert who == 3 and "status=OK" in action, (who, action)
+
+
+@test("T13", "Triggers", "elec_web", "Fifth failed login sets locked_until; lock event is audited")
+def _(cur):
+    for _ in range(5):
+        cur.execute("UPDATE APP_USER SET failed_logins = failed_logins + 1, "
+                    "locked_until = IF(failed_logins >= 5, NOW() + INTERVAL 15 MINUTE, NULL) WHERE username='riya'")
+    cur.execute("SELECT failed_logins, locked_until > NOW() FROM APP_USER WHERE username='riya'")
+    n, locked = cur.fetchone()
+    assert n == 5 and locked == 1, (n, locked)
+    cur.execute("SELECT action FROM AUDIT_LOG WHERE table_name='APP_USER' ORDER BY log_id DESC LIMIT 1")
+    assert cur.fetchone()[0].startswith("LOCKED riya")
+
+
+# ---------------------------------------------------------------- derived views & procedure
+@test("T14", "Derived Views", "elec_report", "Report account reads all 18 rows of v_current_stock through the view")
+def _(cur):
+    cur.execute("SELECT COUNT(*) FROM v_current_stock")
+    assert cur.fetchone()[0] == 18
+
+
+@test("T15", "Derived Views", "owner", "v_current_stock matches a direct ledger sum; v_supplier_reliability ranks Element14 first")
+def _(cur):
+    cur.execute("SELECT v.component_id FROM v_current_stock v JOIN (SELECT component_id, "
+                "SUM(CASE WHEN status='OK' AND type='IN' THEN qty WHEN status='OK' THEN -qty ELSE 0 END) s "
+                "FROM STOCK_MOVEMENT GROUP BY component_id) x USING(component_id) WHERE x.s <> v.on_hand")
+    assert cur.fetchall() == []
+    cur.execute("SELECT name, avg_delay_days FROM v_supplier_reliability ORDER BY avg_delay_days LIMIT 1")
+    name, d = cur.fetchone()
+    assert name == "Element14 India" and float(d) < 0, (name, d)
+
+
+@test("T16", "Stored Procedure", "elec_web", "sp_forecast_component flags Dec 2026 (deadline 10 Dec) and not Sep 2026")
+def _(cur):
+    cur.execute("SET @forecast_month = NULL")
+    cur.callproc("sp_forecast_component", (5,))
+    dec = [r.fetchall() for r in cur.stored_results()][0][0]
+    cur.execute("SET @forecast_month = '2026-09-01'")
+    cur.callproc("sp_forecast_component", (5,))
+    sep = [r.fetchall() for r in cur.stored_results()][0][0]
+    cur.execute("SET @forecast_month = NULL")
+    assert str(dec[1]) == "2026-12-01" and dec[3] == 1 and sep[3] == 0, (dec, sep)
+
+
+# ---------------------------------------------------------------- privileges
+@test("T17", "Privileges", "elec_web", "Web account cannot DELETE or UPDATE the stock ledger")
+def _(cur):
+    expect_error(cur, "DELETE FROM STOCK_MOVEMENT WHERE movement_id=1", (), "command denied")
+    expect_error(cur, "UPDATE STOCK_MOVEMENT SET qty=1 WHERE movement_id=1", (), "command denied")
+
+
+@test("T18", "Privileges", "elec_web", "Web account cannot write AUDIT_LOG or FORECAST directly")
+def _(cur):
+    expect_error(cur, "INSERT INTO AUDIT_LOG(table_name,row_id,action) VALUES ('X','1','forged')", (), "command denied")
+    expect_error(cur, "UPDATE FORECAST SET predicted_qty=0", (), "command denied")
+
+
+@test("T19", "Privileges", "elec_web", "Column privilege: password_hash and role of APP_USER cannot be updated")
+def _(cur):
+    expect_error(cur, "UPDATE APP_USER SET password_hash='x' WHERE user_id=1", (), "denied")
+    expect_error(cur, "UPDATE APP_USER SET role='ADMIN' WHERE user_id=2", (), "denied")
+
+
+@test("T20", "Privileges", "elec_report", "Report account reads the views but not the base tables")
+def _(cur):
+    cur.execute("SELECT COUNT(*) FROM v_low_stock")
+    cur.fetchall()
+    expect_error(cur, "SELECT * FROM APP_USER", (), "denied")
+
+
+# ---------------------------------------------------------------- SQL injection
+@test("T21", "SQL Injection", "elec_web", "Injection payload in a parameterized query is treated as data")
+def _(cur):
+    cur.execute("SELECT COUNT(*) FROM APP_USER WHERE username=%s", ("admin' OR '1'='1",))
+    assert cur.fetchone()[0] == 0
+    cur.execute("SELECT COUNT(*) FROM COMPONENT WHERE part_number=%s", ("x'; DROP TABLE COMPONENT; --",))
+    assert cur.fetchone()[0] == 0
+    cur.execute("SELECT COUNT(*) FROM COMPONENT")
+    assert cur.fetchone()[0] == 18
+
+
+if __name__ == "__main__":
+    for tid, cat, who, desc, ok, note in results:
+        print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
+    print(f"\n{sum(r[4] for r in results)} / {len(results)} passed")

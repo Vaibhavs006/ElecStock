@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% from "_form.html" import csrf %}{% block title %}Forecast{% endblock %}
+{% block content %}
+<div class="row g-3">
+<div class="col-xl-6"><div class="card p-3">
+  <div class="d-flex align-items-center mb-2">
+    <h5 class="mb-0 me-auto">Next-month demand forecast</h5>
+    <form method="post">{{ csrf() }}<input type="hidden" name="component_id" value="{{ sel }}"><button class="btn btn-sm btn-outline-primary">Run sp_forecast_component</button></form>
+  </div>
+  <p class="small text-muted">MA = 3-month moving average, ES = exponential smoothing (α=0.5). Both ×1.3 in a seasonal month (project deadline within 14 days). SP column = row stored in FORECAST by the stored procedure.</p>
+  <table class="table table-sm table-hover"><thead><tr><th>Part</th><th class="text-end">MA</th><th class="text-end">ES</th><th class="text-end">SP (FORECAST)</th><th>Spike?</th><th class="text-end">MAE MA / ES</th></tr></thead><tbody>
+  {% for t in table %}
+  <tr class="{{ 'table-primary' if t.component_id == sel }}">
+    <td><a href="?component_id={{ t.component_id }}">{{ t.part_number }}</a></td>
+    <td class="text-end">{{ t.fc.ma_next }}</td><td class="text-end">{{ t.fc.es_next }}</td>
+    <td class="text-end">{% if t.sp %}{{ t.sp.predicted_qty }} <small class="text-muted">{{ t.sp.forecast_month.strftime('%b %y') }}</small>{% else %}<span class="text-muted">not run</span>{% endif %}</td>
+    <td>{% if t.fc.next_spike %}<span class="badge bg-danger">SEASONAL</span>{% endif %}</td>
+    <td class="text-end">{{ t.fc.ma_mae }} / {{ t.fc.es_mae }}</td>
+  </tr>
+  {% endfor %}
+  </tbody></table>
+</div></div>
+<div class="col-xl-6"><div class="card p-3">
+  <h5>{{ chosen.part_number }} — actual vs forecasts</h5>
+  <div class="mb-2">MAE (walk-forward backtest): <span class="badge bg-primary">MA {{ chosen.fc.ma_mae }}</span> <span class="badge bg-success">ES {{ chosen.fc.es_mae }}</span>
+  {% if chosen.fc.ma_mae is not none and chosen.fc.es_mae is not none %}<span class="small text-muted ms-2">→ {{ 'Moving average' if chosen.fc.ma_mae < chosen.fc.es_mae else 'Exponential smoothing' }} fits better</span>{% endif %}</div>
+  <canvas id="fc" height="260"></canvas>
+  <p class="small text-muted mt-2 mb-0">Shaded points mark seasonal (deadline) months. The last column is the forecast month.</p>
+</div></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const spikes = {{ chosen.fc.spikes|tojson }};
+new Chart(document.getElementById('fc'), {type:'line',
+  data:{labels:{{ chosen.fc.labels|tojson }}, datasets:[
+    {label:'Actual', data:{{ chosen.fc.actual|tojson }}, borderColor:'#222', backgroundColor:'#222', borderWidth:2,
+     pointRadius:spikes.map(s=>s?6:3), pointBackgroundColor:spikes.map(s=>s?'#d63031':'#222')},
+    {label:'Moving avg (3)', data:{{ chosen.fc.ma|tojson }}, borderColor:'#2a6fdb', borderDash:[6,4], tension:.2},
+    {label:'Exp. smoothing', data:{{ chosen.fc.es|tojson }}, borderColor:'#1e9e63', borderDash:[2,3], tension:.2}]},
+  options:{scales:{y:{beginAtZero:true}}, spanGaps:false}});
+</script>
+{% endblock %}

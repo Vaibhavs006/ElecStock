@@ -1,0 +1,383 @@
+"""Flask app: Inventory Management System for Electrical Components."""
+import os
+import secrets
+from datetime import date, timedelta
+from functools import wraps
+
+import mysql.connector
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from db import call_proc, execute, mongo, query
+from forecasting import forecast_component
+from validators import (CATEGORIES, db_error_message, validate_component, validate_delivery, validate_login,
+                        validate_movement, validate_po, validate_po_item, validate_search, validate_supplier)
+
+app = Flask(__name__)
+app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
+    MAX_CONTENT_LENGTH=64 * 1024,
+)
+
+MAX_FAILED_LOGINS = 5
+LOCK_MINUTES = 15
+_DUMMY_HASH = generate_password_hash("timing-equaliser")
+
+
+# ---------------------------------------------------------------- web security
+def csrf_token():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(32)
+    return session["csrf"]
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.before_request
+def check_csrf():
+    if request.method == "POST":
+        sent = request.form.get("csrf_token", "")
+        if not sent or not secrets.compare_digest(sent, session.get("csrf", "")):
+            abort(400, "Missing or invalid CSRF token")
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; frame-ancestors 'none'")
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    if "user_id" in session:
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def safe_next(target):
+    """Only allow redirects to a local path (blocks open redirects such as //evil.com)."""
+    return target if target and target.startswith("/") and not target.startswith("//") else url_for("dashboard")
+
+
+# ---------------------------------------------------------------- auth
+def login_required(view):
+    @wraps(view)
+    def wrapped(*a, **kw):
+        if "user_id" not in session:
+            return redirect(url_for("login", next=request.path))
+        return view(*a, **kw)
+    return wrapped
+
+
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*a, **kw):
+        if session.get("role") != "ADMIN":
+            abort(403)
+        return view(*a, **kw)
+    return wrapped
+
+
+def uid():
+    return session.get("user_id")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    errors, form = {}, {}
+    if request.method == "POST":
+        form, errors = validate_login(request.form)
+        if not errors:
+            u = query("SELECT *, locked_until > NOW() AS is_locked FROM APP_USER WHERE username=%s",
+                      (form["username"],), one=True)
+            if u and u["is_locked"]:
+                flash(f"Too many failed attempts. This account is locked for {LOCK_MINUTES} minutes.", "danger")
+            elif u and check_password_hash(u["password_hash"], form["password"]):
+                execute("UPDATE APP_USER SET failed_logins=0, locked_until=NULL WHERE user_id=%s",
+                        (u["user_id"],), user_id=u["user_id"])
+                session.clear()  # rotate the session on login
+                session.permanent = True
+                session.update(user_id=u["user_id"], username=u["username"], role=u["role"])
+                return redirect(safe_next(request.args.get("next")))
+            else:
+                if u:
+                    execute("UPDATE APP_USER SET failed_logins = failed_logins + 1, "
+                            "locked_until = IF(failed_logins >= %s, NOW() + INTERVAL %s MINUTE, NULL) "
+                            "WHERE user_id=%s", (MAX_FAILED_LOGINS, LOCK_MINUTES, u["user_id"]))
+                else:
+                    check_password_hash(_DUMMY_HASH, form["password"])  # same work for unknown users
+                # identical message for unknown user and wrong password
+                flash("Invalid username or password.", "danger")
+    return render_template("login.html", errors=errors, form=form)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.errorhandler(403)
+def forbidden(_):
+    return render_template("error.html", msg="403 — this page is for ADMIN users only."), 403
+
+
+@app.errorhandler(400)
+def bad_request(e):
+    return render_template("error.html", msg=f"400 — {e.description}"), 400
+
+
+@app.errorhandler(413)
+def too_large(_):
+    return render_template("error.html", msg="413 — the submitted form is too large."), 413
+
+
+# ---------------------------------------------------------------- dashboard
+@app.route("/")
+@login_required
+def dashboard():
+    stock = query("SELECT * FROM v_current_stock ORDER BY category, part_number")
+    low = sum(1 for s in stock if s["on_hand"] <= s["reorder_level"])
+    sel = request.args.get("component_id", type=int) or (stock[0]["component_id"] if stock else None)
+    usage = query(
+        "SELECT DATE_FORMAT(moved_on,'%Y-%m') m, SUM(qty) q FROM STOCK_MOVEMENT "
+        "WHERE component_id=%s AND type='OUT' AND status='OK' GROUP BY m ORDER BY m", (sel,))
+    return render_template("dashboard.html", stock=stock, low=low, sel=sel,
+                           labels=[r["m"] for r in usage], values=[int(r["q"]) for r in usage])
+
+
+# ---------------------------------------------------------------- admin: components & suppliers
+@app.route("/components/new", methods=["GET", "POST"])
+@admin_required
+def add_component():
+    errors, form = {}, {}
+    if request.method == "POST":
+        form, errors = validate_component(request.form)
+        if not errors:
+            try:
+                execute("INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES (%s,%s,%s,%s)",
+                        (form["part_number"], form["name"], form["category"], form["reorder_level"]), user_id=uid())
+                flash(f"Component {form['part_number']} added", "success")
+                return redirect(url_for("dashboard"))
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        if errors:
+            flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
+    return render_template("component_form.html", errors=errors, form=form, categories=CATEGORIES)
+
+
+@app.route("/suppliers", methods=["GET", "POST"])
+@login_required
+def suppliers():
+    errors, form = {}, {}
+    if request.method == "POST":
+        if session["role"] != "ADMIN":
+            abort(403)
+        form, errors = validate_supplier(request.form)
+        if not errors:
+            try:
+                execute("INSERT INTO SUPPLIER(name,phone,email) VALUES (%s,%s,%s)",
+                        (form["name"], form["phone"] or None, form["email"] or None), user_id=uid())
+                flash(f"Supplier {form['name']} added", "success")
+                return redirect(url_for("suppliers"))
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
+    return render_template("suppliers.html", suppliers=query("SELECT * FROM SUPPLIER ORDER BY supplier_id"),
+                           errors=errors, form=form)
+
+
+# ---------------------------------------------------------------- stock movements
+@app.route("/movements", methods=["GET", "POST"])
+@login_required
+def movements():
+    result, errors, form = None, {}, {}
+    components = query("SELECT component_id, part_number, on_hand FROM v_current_stock ORDER BY part_number")
+    projects = query("SELECT * FROM PROJECT ORDER BY deadline_date")
+    if request.method == "POST":
+        form, errors = validate_movement(request.form, {c["component_id"] for c in components},
+                                         {p["project_id"] for p in projects})
+        if not errors:
+            try:
+                mid = execute(
+                    "INSERT INTO STOCK_MOVEMENT(component_id,project_id,type,qty,moved_on,recorded_by) "
+                    "VALUES (%s,%s,%s,%s,%s,%s)",
+                    (form["component_id"], form["project_id"], form["type"], form["qty"], form["moved_on"], uid()),
+                    user_id=uid())
+                # read back what the trigger decided
+                result = query("SELECT m.*, c.part_number, s.on_hand FROM STOCK_MOVEMENT m "
+                               "JOIN COMPONENT c USING(component_id) JOIN v_current_stock s USING(component_id) "
+                               "WHERE movement_id=%s", (mid,), one=True)
+                form = {}
+                components = query("SELECT component_id, part_number, on_hand FROM v_current_stock ORDER BY part_number")
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        if errors:
+            flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
+    recent = query("SELECT m.*, c.part_number, u.username FROM STOCK_MOVEMENT m "
+                   "JOIN COMPONENT c USING(component_id) JOIN APP_USER u ON u.user_id=m.recorded_by "
+                   "ORDER BY movement_id DESC LIMIT 15")
+    return render_template("movements.html", result=result, recent=recent, today=date.today(),
+                           components=components, projects=projects, errors=errors, form=form)
+
+
+# ---------------------------------------------------------------- purchase orders
+@app.route("/pos", methods=["GET", "POST"])
+@login_required
+def pos():
+    errors, form = {}, {}
+    sups = query("SELECT * FROM SUPPLIER ORDER BY name")
+    if request.method == "POST":
+        form, errors = validate_po(request.form, {s["supplier_id"] for s in sups})
+        if not errors:
+            try:
+                po_id = execute("INSERT INTO PURCHASE_ORDER(supplier_id,order_date,promised_date,status) "
+                                "VALUES (%s,%s,%s,'OPEN')",
+                                (form["supplier_id"], form["order_date"], form["promised_date"]), user_id=uid())
+                return redirect(url_for("po_detail", po_id=po_id))
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
+    rows = query("SELECT po.*, s.name supplier, COUNT(i.component_id) n_items, COALESCE(SUM(i.quantity),0) total_qty "
+                 "FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) LEFT JOIN PO_ITEM i USING(po_id) "
+                 "GROUP BY po.po_id ORDER BY po.po_id DESC")
+    return render_template("pos.html", pos=rows, suppliers=sups, today=date.today(), errors=errors, form=form)
+
+
+@app.route("/pos/<int:po_id>", methods=["GET", "POST"])
+@login_required
+def po_detail(po_id):
+    po = query("SELECT po.*, s.name supplier FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) "
+               "WHERE po_id=%s", (po_id,), one=True) or abort(404)
+    comps = query("SELECT component_id, part_number FROM COMPONENT ORDER BY part_number")
+    items = query("SELECT i.*, c.part_number, c.name, cs.unit_price FROM PO_ITEM i JOIN COMPONENT c USING(component_id) "
+                  "LEFT JOIN COMPONENT_SUPPLIER cs ON cs.component_id=i.component_id AND cs.supplier_id=%s "
+                  "WHERE po_id=%s", (po["supplier_id"], po_id))
+    errors, form = {}, {}
+    if request.method == "POST":
+        action = request.form.get("action")
+        if po["status"] != "OPEN":
+            abort(400, "This purchase order is already closed")
+        if action == "add_item":
+            form, errors = validate_po_item(request.form, {c["component_id"] for c in comps})
+            if not errors:
+                try:
+                    execute("INSERT INTO PO_ITEM(po_id,component_id,quantity) VALUES (%s,%s,%s) "
+                            "ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)",
+                            (po_id, form["component_id"], form["quantity"]), user_id=uid())
+                    return redirect(url_for("po_detail", po_id=po_id))
+                except mysql.connector.Error as e:
+                    field, msg = db_error_message(e)
+                    errors[field or "_form"] = msg
+        elif action == "deliver":
+            form, errors = validate_delivery(request.form, po["order_date"], len(items))
+            if not errors:
+                d = form["delivered_date"]
+                execute("UPDATE PURCHASE_ORDER SET delivered_date=%s, status='DELIVERED' WHERE po_id=%s",
+                        (d, po_id), user_id=uid())
+                for it in items:  # receiving a PO books the IN movements
+                    execute("INSERT INTO STOCK_MOVEMENT(component_id,po_id,type,qty,moved_on,recorded_by) "
+                            "VALUES (%s,%s,'IN',%s,%s,%s)", (it["component_id"], po_id, it["quantity"], d, uid()),
+                            user_id=uid())
+                flash("PO marked delivered and stock received", "success")
+                return redirect(url_for("po_detail", po_id=po_id))
+        else:
+            abort(400, "Unknown action")
+        flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
+    return render_template("po_detail.html", po=po, items=items, today=date.today(), components=comps,
+                           errors=errors, form=form)
+
+
+# ---------------------------------------------------------------- reports
+@app.route("/reliability")
+@login_required
+def reliability():
+    return render_template("reliability.html",
+                           rows=query("SELECT * FROM v_supplier_reliability ORDER BY avg_delay_days"))
+
+
+@app.route("/forecast", methods=["GET", "POST"])
+@login_required
+def forecast():
+    comps = query("SELECT component_id, part_number, name FROM COMPONENT ORDER BY part_number")
+    if request.method == "POST":  # recompute the stored-procedure forecasts
+        for c in comps:
+            call_proc("sp_forecast_component", (c["component_id"],), user_id=uid())
+        flash("sp_forecast_component executed for all components", "success")
+        return redirect(url_for("forecast", component_id=request.form.get("component_id", type=int)))
+    deadlines = [r["deadline_date"] for r in query("SELECT deadline_date FROM PROJECT")]
+    sp = {r["component_id"]: r for r in query("SELECT f.* FROM FORECAST f JOIN "
+          "(SELECT component_id, MAX(forecast_month) fm FROM FORECAST GROUP BY component_id) x "
+          "ON x.component_id=f.component_id AND x.fm=f.forecast_month")}
+    table = [dict(c, fc=forecast_component(c["component_id"], deadlines), sp=sp.get(c["component_id"])) for c in comps]
+    sel = request.args.get("component_id", type=int)
+    chosen = next((t for t in table if t["component_id"] == sel), table[0])
+    return render_template("forecast.html", table=table, chosen=chosen, sel=chosen["component_id"])
+
+
+@app.route("/components/<int:component_id>")
+@login_required
+def component_detail(component_id):
+    c = query("SELECT * FROM v_current_stock WHERE component_id=%s", (component_id,), one=True) or abort(404)
+    suppliers = query("SELECT s.*, cs.unit_price FROM COMPONENT_SUPPLIER cs JOIN SUPPLIER s USING(supplier_id) "
+                      "WHERE component_id=%s ORDER BY unit_price", (component_id,))
+    moves = query("SELECT m.*, p.name project, u.username FROM STOCK_MOVEMENT m LEFT JOIN PROJECT p USING(project_id) "
+                  "JOIN APP_USER u ON u.user_id=m.recorded_by WHERE component_id=%s ORDER BY moved_on DESC, movement_id DESC LIMIT 20",
+                  (component_id,))
+    spec = mongo()["component_specs"].find_one({"part_number": c["part_number"]}, {"_id": 0})
+    return render_template("component_detail.html", c=c, suppliers=suppliers, moves=moves, spec=spec)
+
+
+@app.route("/search")
+@login_required
+def search():
+    q, errors = validate_search(request.args.get("q"))
+    hits = []
+    if q:
+        col = mongo()["component_specs"]
+        # $text treats the query as search terms, never as an operator, so user input cannot inject a filter
+        docs = list(col.find({"$text": {"$search": q}}, {"_id": 0, "score": {"$meta": "textScore"}})
+                    .sort([("score", {"$meta": "textScore"})]).limit(20))
+        if docs:
+            pns = [d["part_number"] for d in docs]
+            ph = ",".join(["%s"] * len(pns))  # only placeholders are generated; values stay parameterized
+            ids = {r["part_number"]: r for r in query(
+                f"SELECT component_id, part_number, name, on_hand FROM v_current_stock WHERE part_number IN ({ph})", pns)}
+            hits = [dict(d, mysql=ids.get(d["part_number"])) for d in docs]
+    return render_template("search.html", q=q, hits=hits, errors=errors)
+
+
+# ---------------------------------------------------------------- admin: audit & users
+@app.route("/audit")
+@admin_required
+def audit():
+    table = request.args.get("table") or None
+    rows = query("SELECT a.*, u.username FROM AUDIT_LOG a LEFT JOIN APP_USER u ON u.user_id=a.changed_by "
+                 "WHERE (%s IS NULL OR a.table_name=%s) ORDER BY log_id DESC LIMIT 100", (table, table))
+    return render_template("audit.html", rows=rows, table=table)
+
+
+@app.route("/admin/users", methods=["GET", "POST"])
+@admin_required
+def admin_users():
+    if request.method == "POST":
+        target = request.form.get("user_id", type=int)
+        execute("UPDATE APP_USER SET failed_logins=0, locked_until=NULL WHERE user_id=%s", (target,), user_id=uid())
+        flash("Account unlocked", "success")
+        return redirect(url_for("admin_users"))
+    users = query("SELECT user_id, username, role, failed_logins, locked_until, locked_until > NOW() AS is_locked "
+                  "FROM APP_USER ORDER BY user_id")
+    return render_template("admin_users.html", users=users)
+
+
+if __name__ == "__main__":
+    app.run(debug=os.getenv("FLASK_DEBUG", "1") == "1", port=int(os.getenv("PORT", "5050")))

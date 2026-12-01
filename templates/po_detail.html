@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}PO #{{ po.po_id }}{% endblock %}
+{% block content %}
+<div class="card p-3 mb-3">
+  <h5>PO #{{ po.po_id }} · {{ po.supplier }} <span class="badge {{ 'bg-warning text-dark' if po.status=='OPEN' else 'bg-secondary' }}">{{ po.status }}</span></h5>
+  <div class="text-muted">Ordered {{ po.order_date }} · promised {{ po.promised_date }} · delivered {{ po.delivered_date or '—' }}</div>
+</div>
+<div class="row g-3">
+<div class="col-lg-7"><div class="card p-3"><h6>Items</h6>
+<table class="table table-sm"><thead><tr><th>Part</th><th>Name</th><th class="text-end">Qty</th><th class="text-end">Unit price</th></tr></thead><tbody>
+{% for i in items %}<tr><td>{{ i.part_number }}</td><td>{{ i.name }}</td><td class="text-end">{{ i.quantity }}</td><td class="text-end">{{ i.unit_price or '—' }}</td></tr>{% else %}<tr><td colspan="4" class="text-muted">No items yet</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% if po.status == 'OPEN' %}
+<div class="col-lg-5">
+  <div class="card p-3 mb-3"><h6>Add item</h6>
+  <form method="post" novalidate>{{ csrf() }}<input type="hidden" name="action" value="add_item">
+    <select class="form-select{{ inv(errors,'component_id') }}" name="component_id" required>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if form.component_id == c.component_id }}>{{ c.part_number }}</option>{% endfor %}</select>
+    {{ err(errors,'component_id') }}
+    <input class="form-control mt-2{{ inv(errors,'quantity') }}" type="number" name="quantity" min="1" max="100000" step="1" placeholder="Quantity" value="{{ request.form.quantity if errors.get('quantity') else '' }}" required>
+    {{ err(errors,'quantity') }}
+    <div class="mb-2"></div>
+    <button class="btn btn-outline-primary">Add item</button></form></div>
+  <div class="card p-3"><h6>Mark delivered</h6>
+  <form method="post" novalidate>{{ csrf() }}<input type="hidden" name="action" value="deliver">
+    <input class="form-control{{ inv(errors,'delivered_date') }}" type="date" name="delivered_date" min="{{ po.order_date }}" max="{{ today }}" value="{{ today }}" required>
+    {{ err(errors,'delivered_date') }}
+    <div class="mb-2"></div>
+    <button class="btn btn-success" >Mark delivered &amp; receive stock</button></form></div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

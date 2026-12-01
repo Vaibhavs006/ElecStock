@@ -1,0 +1,7 @@
+body { background:#f6f7f9; }
+.navbar-brand { font-weight:600; letter-spacing:.2px; }
+.table-low td { background:#fde8e8 !important; }
+.badge-rejected { background:#c0392b; }
+.card { border:0; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+.stat { font-size:1.8rem; font-weight:600; }
+.spec-key { color:#6c757d; width:40%; }

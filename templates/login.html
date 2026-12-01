@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Login{% endblock %}
+{% block content %}
+<div class="row justify-content-center mt-5"><div class="col-md-4">
+  <div class="card p-4">
+    <h4 class="mb-1">ElecStock</h4><p class="text-muted small">Electrical component inventory &amp; forecasting</p>
+    <form method="post" novalidate>
+      {{ csrf() }}
+      <label class="form-label">Username {{ req() }}</label>
+      <input class="form-control{{ inv(errors,'username') }}" name="username" value="{{ form.username or '' }}" required maxlength="50" autocomplete="username" autofocus>
+      {{ err(errors,'username') }}
+      <label class="form-label mt-2">Password {{ req() }}</label>
+      <input class="form-control{{ inv(errors,'password') }}" name="password" type="password" required maxlength="128" autocomplete="current-password">
+      {{ err(errors,'password') }}
+      <button class="btn btn-primary w-100 mt-3">Log in</button>
+    </form>
+    <p class="small text-muted mt-3 mb-0">Five wrong passwords lock the account for 15 minutes.</p>
+  </div>
+</div></div>
+{% endblock %}

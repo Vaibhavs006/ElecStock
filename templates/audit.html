@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Audit log{% endblock %}
+{% block content %}
+<div class="card p-3">
+<div class="d-flex mb-2"><h5 class="me-auto">Audit log <small class="text-muted">(written by triggers)</small></h5>
+<form><select class="form-select form-select-sm" name="table" onchange="this.form.submit()"><option value="">All tables</option>
+{% for t in ['STOCK_MOVEMENT','COMPONENT','PURCHASE_ORDER'] %}<option {{ 'selected' if t==table }}>{{ t }}</option>{% endfor %}</select></form></div>
+<table class="table table-sm"><thead><tr><th>#</th><th>When</th><th>Who</th><th>Table</th><th>Row</th><th>Action</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.log_id }}</td><td>{{ r.changed_at }}</td><td>{{ r.username or 'system' }}</td><td>{{ r.table_name }}</td><td>{{ r.row_id }}</td>
+<td class="{{ 'text-danger' if 'REJECTED' in r.action }}">{{ r.action }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}
