@@ -1005,9 +1005,17 @@ def search():
 @admin_required
 def audit():
     table = request.args.get("table") or None
+    pg = page_of(query("SELECT COUNT(*) n FROM AUDIT_LOG WHERE (%s IS NULL OR table_name=%s)", (table, table), one=True)["n"], 50)
     rows = query("SELECT a.*, u.username FROM AUDIT_LOG a LEFT JOIN APP_USER u ON u.user_id=a.changed_by "
-                 "WHERE (%s IS NULL OR a.table_name=%s) ORDER BY log_id DESC LIMIT 100", (table, table))
-    return render_template("audit.html", rows=rows, table=table)
+                 "WHERE (%s IS NULL OR a.table_name=%s) ORDER BY log_id DESC LIMIT %s OFFSET %s",
+                 (table, table, pg["size"], pg["offset"]))
+    parts = {r["component_id"]: r["part_number"] for r in query("SELECT component_id, part_number FROM COMPONENT")}
+    names = {r["supplier_id"]: r["name"] for r in query("SELECT supplier_id, name FROM SUPPLIER")}
+    places = {r["location_id"]: r["name"] for r in locations()}
+    projects = {r["project_id"]: r["name"] for r in query("SELECT project_id, name FROM PROJECT")}
+    for r in rows:
+        r["text"] = describe(r["table_name"], r["action"], parts, names, places, projects)
+    return render_template("audit.html", rows=rows, table=table, pg=pg)
 
 
 @app.route("/admin/users", methods=["GET", "POST"])

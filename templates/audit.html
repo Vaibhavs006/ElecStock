@@ -1,11 +1,9 @@
-{% extends "base.html" %}{% block title %}Audit log{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Activity log{% endblock %}{% set names = {'STOCK_MOVEMENT':'Stock','COMPONENT':'Part','COMPONENT_SUPPLIER':'Price','SUPPLIER':'Supplier','LOCATION':'Location','PROJECT':'Project','PROJECT_PART':'Parts list','PURCHASE_ORDER':'Order','APP_USER':'User'} %}
+{% block sub %}<p>{{ pg.total|n }} changes, newest first.</p>{% endblock %}
+{% block actions %}<form><select class="form-select" name="table" aria-label="Show" data-autosubmit><option value="">All changes</option>{% for t, n in names.items() %}<option value="{{ t }}" {{ 'selected' if t==table }}>{{ n }}</option>{% endfor %}</select></form>{% endblock %}
 {% block content %}
-<div class="card p-3">
-<div class="d-flex mb-2"><h5 class="me-auto">Audit log <small class="text-muted">(written by triggers)</small></h5>
-<form><select class="form-select form-select-sm" name="table" onchange="this.form.submit()"><option value="">All tables</option>
-{% for t in ['STOCK_MOVEMENT','COMPONENT','PURCHASE_ORDER'] %}<option {{ 'selected' if t==table }}>{{ t }}</option>{% endfor %}</select></form></div>
-<table class="table table-sm"><thead><tr><th>#</th><th>When</th><th>Who</th><th>Table</th><th>Row</th><th>Action</th></tr></thead><tbody>
-{% for r in rows %}<tr><td>{{ r.log_id }}</td><td>{{ r.changed_at }}</td><td>{{ r.username or 'system' }}</td><td>{{ r.table_name }}</td><td>{{ r.row_id }}</td>
-<td class="{{ 'text-danger' if 'REJECTED' in r.action }}">{{ r.action }}</td></tr>{% endfor %}
-</tbody></table></div>
+<div class="panel"><table class="table"><thead><tr><th>What happened</th><th class="d-none d-sm-table-cell"></th><th>Who</th><th class="num">When</th></tr></thead><tbody>
+{% for r in rows %}<tr><td class="{{ 'text-danger' if r.text.startswith('Rejected') or 'locked out' in r.text }}">{% if r.table_name == 'PURCHASE_ORDER' %}<a href="{{ url_for('po_detail', po_id=r.row_id) }}">#{{ r.row_id }}</a> {% endif %}{{ r.text }}</td><td class="d-none d-sm-table-cell"><span class="tag">{{ names.get(r.table_name, r.table_name) }}</span></td><td>{{ r.username or 'System' }}</td><td class="num muted">{{ r.changed_at.strftime('%-d %b, %H:%M') }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No changes here yet.</td></tr>{% endfor %}
+</tbody></table>{{ ui.pager(pg) }}</div>
+<details class="how"><summary>How this works</summary><p>Database triggers write every row to <code>AUDIT_LOG</code>. The app's own database account can read this table but not change it.</p></details>
 {% endblock %}
