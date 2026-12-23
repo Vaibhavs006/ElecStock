@@ -940,16 +940,40 @@ def labels():
                            components=query("SELECT component_id, part_number, name FROM COMPONENT ORDER BY part_number"))
 
 
+@app.route("/components/<int:component_id>", methods=["GET", "POST"])
 @login_required
 def component_detail(component_id):
     c = query("SELECT * FROM v_current_stock WHERE component_id=%s", (component_id,), one=True) or abort(404)
+    all_suppliers = query("SELECT supplier_id, name FROM SUPPLIER ORDER BY name")
+    errors, form = {}, {}
+    if request.method == "POST":  # set a supplier's price for this component
+        if session["role"] != "ADMIN":
+            abort(403)
+        form, errors = validate_price(request.form, {s["supplier_id"] for s in all_suppliers})
+        if not errors:
+            try:
+                execute("INSERT INTO COMPONENT_SUPPLIER(component_id,supplier_id,unit_price) VALUES (%s,%s,%s) "
+                        "ON DUPLICATE KEY UPDATE unit_price = VALUES(unit_price)",
+                        (component_id, form["supplier_id"], form["unit_price"]), user_id=uid())
+                flash("Supplier price saved", "success")
+                return redirect(url_for("component_detail", component_id=component_id))
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        flash_errors(errors)
     suppliers = query("SELECT s.*, cs.unit_price FROM COMPONENT_SUPPLIER cs JOIN SUPPLIER s USING(supplier_id) "
                       "WHERE component_id=%s ORDER BY unit_price", (component_id,))
-    moves = query("SELECT m.*, p.name project, u.username FROM STOCK_MOVEMENT m LEFT JOIN PROJECT p USING(project_id) "
-                  "JOIN APP_USER u ON u.user_id=m.recorded_by WHERE component_id=%s ORDER BY moved_on DESC, movement_id DESC LIMIT 20",
-                  (component_id,))
+    moves = movement_rows("m.component_id=%s", (component_id,), limit=12)
+    fc = forecast_all()[component_id]
     spec = mongo()["component_specs"].find_one({"part_number": c["part_number"]}, {"_id": 0})
-    return render_template("component_detail.html", c=c, suppliers=suppliers, moves=moves, spec=spec)
+    return render_template("component_detail.html", c=c, suppliers=suppliers, moves=moves, spec=spec,
+                           all_suppliers=all_suppliers, today=date.today(), usage=monthly_use(component_id),
+                           until=runs_out(c["on_hand"], fc["ma_next"], date.today()),
+                           price=min((x["unit_price"] for x in suppliers), default=None),
+                           on_order=query("SELECT COALESCE(SUM(i.quantity),0) n FROM PO_ITEM i JOIN PURCHASE_ORDER po USING(po_id) "
+                                          "WHERE po.status='OPEN' AND i.component_id=%s", (component_id,), one=True)["n"],
+                           by_location=query("SELECT * FROM v_location_stock WHERE component_id=%s ORDER BY location_id",
+                                             (component_id,)), errors=errors, form=form)
 
 
 @app.route("/search")

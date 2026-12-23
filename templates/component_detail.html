@@ -1,27 +1,35 @@
-{% extends "base.html" %}{% block title %}{{ c.part_number }}{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}{{ c.part_number }}{% endblock %}
+{% set low = c.on_hand <= c.reorder_level %}
+{% block heading %}<span class="d-flex align-items-center gap-3">{{ ui.pic(c.part_number, c.category,'lg') }}<span><span class="mono">{{ c.part_number }}</span><span class="d-block fs-6 fw-normal muted">{{ c.name }}</span></span></span>{% endblock %}
+{% block actions %}{% if session.role == 'ADMIN' %}<a class="btn btn-quiet" href="{{ url_for('edit_component', component_id=c.component_id) }}">{{ ui.ico('edit') }}Edit</a>{% endif %}<a class="btn btn-primary" href="{{ url_for('movements', component_id=c.component_id) }}">Take out this part</a>{% endblock %}
 {% block content %}
 <div class="row g-3">
 <div class="col-lg-5">
-  <div class="card p-3 mb-3"><h5>{{ c.part_number }}</h5><div class="mb-2">{{ c.name }}</div>
-    <span class="text-muted small">MySQL · COMPONENT + v_current_stock</span>
-    <table class="table table-sm mt-2 mb-0">
-      <tr><td class="spec-key">Category</td><td>{{ c.category }}</td></tr>
-      <tr><td class="spec-key">On hand</td><td class="{{ 'text-danger fw-bold' if c.on_hand <= c.reorder_level }}">{{ c.on_hand }}</td></tr>
-      <tr><td class="spec-key">Reorder level</td><td>{{ c.reorder_level }}</td></tr>
-    </table></div>
-  <div class="card p-3 mb-3"><h6>Specs <span class="text-muted small">MongoDB · component_specs</span></h6>
-    {% if spec %}
-    <table class="table table-sm mb-2">{% for k, v in spec.items() if k not in ['part_number','datasheet_notes'] %}<tr><td class="spec-key">{{ k.replace('_',' ') }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
-    <div class="small"><strong>Datasheet notes:</strong> {{ spec.datasheet_notes }}</div>
-    {% else %}<div class="text-muted">No spec document in MongoDB for this part.</div>{% endif %}
-  </div>
-  <div class="card p-3"><h6>Suppliers</h6>
-    <table class="table table-sm mb-0">{% for s in suppliers %}<tr><td>{{ s.name }}</td><td class="text-end">₹{{ s.unit_price }}</td></tr>{% else %}<tr><td class="text-muted">None linked</td></tr>{% endfor %}</table></div>
+  <div class="panel"><div class="stats mb-3"><div><span>In stock</span><strong class="{{ 'text-danger' if low }}">{{ c.on_hand|n }}</strong></div><div><span>Reorder at</span><strong data-stat="reorder">{{ c.reorder_level|n }}</strong></div><div><span>On order</span><strong>{{ on_order|n }}</strong></div><div><span>Lasts until</span><strong>{{ ui.until(until, c.on_hand, today) }}</strong></div>{% if price %}<div><span>Worth about</span><strong>{{ (price * c.on_hand)|money }}</strong></div>{% endif %}</div>
+    {% if low %}<p class="mb-3"><span class="tag red">Running low</span></p>{% endif %}
+    <div class="d-flex gap-3 align-items-start"><table class="table">{% for l in by_location %}<tr><td>{{ l.location }}</td><td class="num">{{ l.on_hand|n }}</td></tr>{% else %}<tr><td class="muted">No stock recorded yet</td></tr>{% endfor %}</table>
+    <div class="text-center"><img class="qr" src="{{ url_for('component_qr', component_id=c.component_id) }}" alt="QR code to take out {{ c.part_number }}"><a class="small" href="{{ url_for('labels') }}">Print labels</a></div></div></div>
+  {% if session.role == 'ADMIN' or photo_url(c.part_number) %}<div class="panel"><div class="cap"><h2>Photo</h2></div>
+    {% if photo_url(c.part_number) %}<img class="photo-big" src="{{ photo_url(c.part_number) }}" alt="{{ c.name }}">{% else %}<p class="muted">A photo helps people pick the right part.</p>{% endif %}
+    {% if session.role == 'ADMIN' %}<div class="d-flex gap-2 mt-2"><form method="post" enctype="multipart/form-data" action="{{ url_for('component_photo', part_number=c.part_number) }}">{{ csrf() }}<label class="btn btn-quiet">{{ ui.ico('camera') }}{{ 'Change photo' if photo_url(c.part_number) else 'Add photo' }}<input class="visually-hidden" type="file" name="photo" accept="image/jpeg,image/png,image/webp" data-autosubmit></label></form>
+    {% if photo_url(c.part_number) %}<form method="post" action="{{ url_for('component_photo', part_number=c.part_number) }}">{{ csrf() }}<input type="hidden" name="remove" value="1"><button class="btn btn-danger-quiet">Remove</button></form>{% endif %}</div>{% endif %}</div>{% endif %}
+  <div class="panel"><div class="cap"><h2>Specifications</h2></div>
+    {% if spec %}<dl class="kv">{% for k, v in spec.items() if k not in ['part_number','datasheet_notes','category'] %}<dt>{{ k.replace('_',' ')|capitalize }}</dt><dd>{{ v }}</dd>{% endfor %}</dl><p class="mt-3 mb-0">{{ spec.datasheet_notes }}</p>
+    {% else %}<div class="muted">No datasheet has been added for this part.</div>{% endif %}</div>
+  <div class="panel"><div class="cap"><h2>Suppliers</h2></div>
+    <table class="table">{% for s in suppliers %}<tr><td>{{ s.name }}</td><td class="num">₹{{ s.unit_price }}</td></tr>{% else %}<tr><td class="muted">No supplier prices yet</td></tr>{% endfor %}</table>
+    {% if session.role == 'ADMIN' %}<form method="post" class="mt-3" novalidate>{{ csrf() }}{{ err(errors,'_form') }}
+      <label class="form-label" for="price_supplier">Add or change a price</label>
+      <div class="d-flex gap-2"><select class="form-select{{ inv(errors,'supplier_id') }}" id="price_supplier" name="supplier_id" required>{% for s in all_suppliers %}<option value="{{ s.supplier_id }}" {{ 'selected' if form.supplier_id == s.supplier_id }}>{{ s.name }}</option>{% endfor %}</select>
+      <input class="form-control{{ inv(errors,'unit_price') }}" type="number" name="unit_price" min="0.01" step="0.01" placeholder="₹ each" aria-label="Price each in rupees" value="{{ request.form.unit_price if errors else '' }}" required><button class="btn btn-quiet">Save</button></div>
+      {{ err(errors,'supplier_id') }}{{ err(errors,'unit_price') }}</form>{% endif %}</div>
 </div>
-<div class="col-lg-7"><div class="card p-3"><h6>Recent movements</h6>
-<table class="table table-sm"><thead><tr><th>Date</th><th>Type</th><th class="text-end">Qty</th><th>Status</th><th>Project</th><th>PO</th><th>By</th></tr></thead><tbody>
-{% for m in moves %}<tr><td>{{ m.moved_on }}</td><td>{{ m.type }}</td><td class="text-end">{{ m.qty }}</td>
-<td>{% if m.status=='REJECTED' %}<span class="badge bg-danger">REJECTED</span>{% else %}OK{% endif %}</td><td>{{ m.project or '' }}</td><td>{{ m.po_id or '' }}</td><td>{{ m.username }}</td></tr>{% endfor %}
+<div class="col-lg-7">{% if usage['values'] %}<div class="panel"><div class="cap"><h2>Used per month</h2></div><div class="chart short"><canvas id="usage" role="img" aria-label="Units taken out per month"></canvas></div></div>{% endif %}
+<div class="panel"><div class="cap"><h2>History</h2><a href="{{ url_for('history', component_id=c.component_id) }}">See all</a></div>
+<table class="table slim"><thead><tr><th></th><th class="num">Quantity</th><th>For</th><th class="d-none d-xxl-table-cell">Location</th><th class="d-none d-sm-table-cell">By</th><th class="num">Date</th><th></th></tr></thead><tbody>
+{% for m in moves %}<tr class="{{ 'off' if m.undone_by }}"><td>{{ ui.move(m) }}</td><td class="num q">{{ m.qty|n }}</td><td>{% if m.po_id %}<a href="{{ url_for('po_detail', po_id=m.po_id) }}">Order #{{ m.po_id }}</a>{% else %}{{ m.project or '' }}{% endif %}</td><td class="d-none d-xxl-table-cell nowrap">{{ m.location }}</td><td class="d-none d-sm-table-cell">{{ m.username }}</td><td class="num muted text-nowrap">{{ m.moved_on|nice }}</td><td class="num">{{ ui.undo(m) }}</td></tr>{% else %}<tr><td colspan="7" class="empty">Nothing recorded yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 </div>
 {% endblock %}
+{% block scripts %}<script type="application/json" id="usage-data">{{ usage|tojson }}</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{% endblock %}
