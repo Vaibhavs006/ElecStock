@@ -992,6 +992,11 @@ def search():
             ids = {r["part_number"]: r for r in query(
                 f"SELECT component_id, part_number, name, on_hand FROM v_current_stock WHERE part_number IN ({ph})", pns)}
             hits = [dict(d, mysql=ids.get(d["part_number"])) for d in docs]
+        found = {h["part_number"] for h in hits}
+        for m in query("SELECT * FROM v_current_stock WHERE part_number LIKE %s OR name LIKE %s ORDER BY part_number", (like(q), like(q))):
+            if m["part_number"] not in found:
+                spec = col.find_one({"part_number": m["part_number"]}, {"_id": 0}) or {}
+                hits.insert(0, dict(spec, part_number=m["part_number"], category=m["category"], mysql=m))
     return render_template("search.html", q=q, hits=hits, errors=errors)
 
 

@@ -1,15 +1,8 @@
-{% extends "base.html" %}{% block title %}Datasheet search{% endblock %}
-{% block content %}
-<div class="card p-3" style="max-width:1000px">
-<form class="d-flex gap-2 mb-3"><input class="form-control" name="q" maxlength="100" value="{{ q }}" placeholder="e.g. motor, decoupling, 3.3 V, I2C"><button class="btn btn-primary">Search</button></form>
-<p class="small text-muted">MongoDB <code>$text</code> search over the text index on <code>datasheet_notes</code>, ranked by textScore, then joined to MySQL stock.</p>
-{% if q %}<h6>{{ hits|length }} result(s) for “{{ q }}”</h6>{% endif %}
-{% for h in hits %}
-<div class="border-top py-2">
-  <div><a class="fw-semibold" href="{{ url_for('component_detail', component_id=h.mysql.component_id) if h.mysql else '#' }}">{{ h.part_number }}</a>
-  <span class="badge bg-light text-dark">{{ h.category }}</span> <span class="small text-muted">score {{ '%.2f'|format(h.score) }}{% if h.mysql %} · on hand {{ h.mysql.on_hand }}{% endif %}</span></div>
-  <div class="small">{{ h.datasheet_notes }}</div>
-</div>
-{% endfor %}
-</div>
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Search{% endblock %}
+{% block sub %}{% if q %}<p>{{ hits|length }} result{{ 's' if hits|length != 1 }} for “{{ q }}”</p>{% endif %}{% endblock %}
+{% block content %}{{ err(errors,'q') }}
+<div class="panel">{% for h in hits %}<div class="d-flex gap-3 py-3 {{ 'border-top' if not loop.first }}">{{ ui.pic(h.part_number, h.category) }}<div class="flex-grow-1">{% if h.mysql %}<a class="mono fw-medium" href="{{ url_for('component_detail', component_id=h.mysql.component_id) }}">{{ h.part_number }}</a>{% else %}<span class="mono">{{ h.part_number }}</span>{% endif %}
+<p class="mb-0 mt-1">{{ h.datasheet_notes or h.mysql.name }}</p></div>{% if h.mysql %}<div class="text-end text-nowrap"><strong>{{ h.mysql.on_hand|n }}</strong><div class="muted small">in stock</div></div>{% endif %}</div>
+{% else %}<div class="empty">{% if q %}No part number, name or datasheet matches “{{ q }}”.{% else %}Type a part number, or a word from a datasheet such as motor or decoupling.{% endif %}</div>{% endfor %}</div>
+<details class="how"><summary>How this works</summary><p>Part numbers and names come from MySQL. Datasheet text is searched with MongoDB <code>$text</code>, ranked by relevance, and joined to MySQL stock by part number.</p></details>
 {% endblock %}
