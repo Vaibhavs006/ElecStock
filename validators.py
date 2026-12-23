@@ -11,6 +11,7 @@ from datetime import date
 CATEGORIES = ("Resistor", "Capacitor", "IC", "LED", "Transistor", "Other")
 ROLES = ("MEMBER", "ADMIN")
 MAX_QTY = 100000
+MAX_LINES = 50
 
 RE_USERNAME = re.compile(r"^[a-z][a-z0-9_]{2,49}$")
 RE_PART = re.compile(r"^[A-Z0-9][A-Z0-9.-]{2,49}$")
@@ -126,12 +127,16 @@ def validate_user(f):
     return {"username": username, "role": role, "password": pw}, e
 
 
+def validate_movement(f, component_ids, project_ids, location_ids, today=None):
     today = today or date.today()
     e = {}
     cid, pid = _int(f.get("component_id")), f.get("project_id") or None
     mtype, qty, d = f.get("type"), _int(f.get("qty")), _date(f.get("moved_on") or today.isoformat())
     if cid not in component_ids:
-        e["component_id"] = "Choose a component from the list."
+        e["component_id"] = "Choose a part."
+    lid = _int(f.get("location_id"))
+    if lid not in location_ids:
+        e["location_id"] = "Choose a location from the list."
     if mtype not in ("IN", "OUT"):
         e["type"] = "Type must be IN or OUT."
     if qty is None or not 1 <= qty <= MAX_QTY:
@@ -146,7 +151,22 @@ def validate_user(f):
         e["moved_on"] = "Movement date cannot be in the future."
     elif d.year < 2020:
         e["moved_on"] = "Movement date is too far in the past."
-    return {"component_id": cid, "project_id": pid, "type": mtype, "qty": qty, "moved_on": d}, e
+    return {"component_id": cid, "project_id": pid, "location_id": lid, "type": mtype, "qty": qty, "moved_on": d}, e
+
+
+def validate_basket(f, component_ids, project_ids, location_ids):
+    """Several parts taken out (or put in) together. Line errors are keyed component_id_0, qty_0, component_id_1..."""
+    pairs = list(zip(f.getlist("component_id"), f.getlist("qty")))[:MAX_LINES]
+    pairs = [p for p in pairs if p[0] or p[1].strip()] or [("", "")]
+    head, errors, lines = None, {}, {}
+    for i, (cid, qty) in enumerate(pairs):
+        head, e = validate_movement({**f.to_dict(), "component_id": cid, "qty": qty}, component_ids, project_ids, location_ids)
+        errors.update({f"{k}_{i}" if k in ("component_id", "qty") else k: v for k, v in e.items()})
+        if not e:  # the same part twice counts as one line
+            lines[head["component_id"]] = lines.get(head["component_id"], 0) + head["qty"]
+    raw = [{"component_id": _int(c), "qty": q} for c, q in pairs]
+    return dict(head, lines=sorted(lines.items()), raw=raw), errors
+
 
 def validate_transfer(f, component_ids, location_ids):
     e = {}
