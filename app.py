@@ -836,7 +836,70 @@ def forecast():
     return render_template("forecast.html", table=table, chosen=chosen, sel=chosen["component_id"])
 
 
-@app.route("/components/<int:component_id>")
+def _export_stock():
+    rows = query("SELECT s.*, s.on_hand * p.unit_price AS value FROM v_current_stock s "
+                 "LEFT JOIN v_component_price p USING(component_id) ORDER BY category, part_number")
+    return "Current stock", ["Part number", "Name", "Category", "On hand", "Reorder level", "Status", "Value (INR)"], [
+        (x["part_number"], x["name"], x["category"], x["on_hand"], x["reorder_level"],
+         "LOW" if x["on_hand"] <= x["reorder_level"] else "OK", x["value"]) for x in rows]
+
+
+def _export_movements():
+    lo, hi = day_arg("from"), day_arg("to")
+    rows = query("SELECT m.*, c.part_number, l.name location, p.name project, u.username FROM STOCK_MOVEMENT m "
+                 "JOIN COMPONENT c USING(component_id) JOIN LOCATION l USING(location_id) "
+                 "LEFT JOIN PROJECT p USING(project_id) JOIN APP_USER u ON u.user_id=m.recorded_by "
+                 "WHERE (%s IS NULL OR m.moved_on >= %s) AND (%s IS NULL OR m.moved_on <= %s) "
+                 "ORDER BY m.moved_on, m.movement_id", (lo, lo, hi, hi))
+    span = f" from {lo}" * bool(lo) + f" to {hi}" * bool(hi)
+    return f"Stock movements{span}", ["ID", "Date", "Part number", "Type", "Qty", "Status", "Location", "PO",
+                                      "Transfer", "Project", "Recorded by"], [
+        (x["movement_id"], x["moved_on"], x["part_number"], x["type"], x["qty"], x["status"], x["location"],
+         x["po_id"], x["transfer_id"], x["project"], x["username"]) for x in rows]
+
+
+def _export_orders():
+    rows = query("SELECT po.*, s.name supplier, c.part_number, i.quantity, cs.unit_price "
+                 "FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) LEFT JOIN PO_ITEM i USING(po_id) "
+                 "LEFT JOIN COMPONENT c ON c.component_id=i.component_id "
+                 "LEFT JOIN COMPONENT_SUPPLIER cs ON cs.component_id=i.component_id AND cs.supplier_id=po.supplier_id "
+                 "ORDER BY po.po_id, c.part_number")
+    return "Purchase orders", ["PO", "Supplier", "Ordered", "Promised", "Delivered", "Status", "Part number", "Qty",
+                               "Current unit price (INR)"], [
+        (x["po_id"], x["supplier"], x["order_date"], x["promised_date"], x["delivered_date"], x["status"],
+         x["part_number"], x["quantity"], x["unit_price"]) for x in rows]
+
+
+def _export_reliability():
+    rows = query("SELECT * FROM v_supplier_reliability ORDER BY avg_delay_days")
+    return "Supplier reliability", ["Supplier", "Delivered orders", "On time", "Average delay (days)"], [
+        (x["name"], x["delivered_orders"], x["on_time_orders"] or 0, x["avg_delay_days"]) for x in rows]
+
+
+def _export_forecast():
+    fc = forecast_all()
+    return "Demand forecast", ["Part number", "Name", "Month", "Moving average", "Exponential smoothing", "Seasonal",
+                               "MAE (MA)", "MAE (ES)"], [
+        (x["part_number"], x["name"], f["month"] and f["month"].strftime("%b %Y"), f["ma_next"], f["es_next"],
+         "yes" if f["next_spike"] else "no", f["ma_mae"], f["es_mae"])
+        for x in query("SELECT component_id, part_number, name FROM COMPONENT ORDER BY part_number")
+        for f in [fc[x["component_id"]]]]
+
+
+EXPORTS = {"stock": _export_stock, "movements": _export_movements, "orders": _export_orders,
+           "reliability": _export_reliability, "forecast": _export_forecast}
+
+
+@app.route("/export/<name>.<any(csv, pdf):fmt>")
+@login_required
+def export(name, fmt):
+    title, headers, rows = EXPORTS.get(name, lambda: abort(404))()
+    body = to_csv(headers, rows) if fmt == "csv" else to_pdf(title, headers, rows)
+    return Response(body, mimetype="text/csv" if fmt == "csv" else "application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="elecstock-{name}-{date.today()}.{fmt}"'})
+
+
+# ---------------------------------------------------------------- photos
 @login_required
 def component_detail(component_id):
     c = query("SELECT * FROM v_current_stock WHERE component_id=%s", (component_id,), one=True) or abort(404)
