@@ -82,6 +82,16 @@ CREATE TABLE PO_ITEM (
     CONSTRAINT chk_poi_qty CHECK (quantity > 0)
 );
 
+CREATE TABLE LOCATION (
+    location_id INT AUTO_INCREMENT PRIMARY KEY,
+    name        VARCHAR(80) NOT NULL,
+    CONSTRAINT uq_location_name UNIQUE (name)
+);
+-- location 1 is the default for movements that do not name one
+INSERT INTO LOCATION(location_id, name) VALUES (1, 'Main Store');
+
+-- Groups the OUT and IN movements of one transfer, as PURCHASE_ORDER groups a
+-- delivery. Component, quantity, date and places live in STOCK_MOVEMENT only.
 CREATE TABLE STOCK_MOVEMENT (
     movement_id  INT AUTO_INCREMENT PRIMARY KEY,
     component_id INT NOT NULL,
