@@ -175,6 +175,14 @@ JOIN COMPONENT c ON c.component_id = m.component_id
 GROUP BY m.location_id, l.name, m.component_id, c.part_number;
 
 -- Real use of parts: issues that were accepted, are not transfers, and were not undone.
+CREATE VIEW v_demand AS
+SELECT m.movement_id, m.component_id, m.project_id, m.moved_on, m.qty
+FROM STOCK_MOVEMENT m
+LEFT JOIN STOCK_MOVEMENT u ON u.reverses_id = m.movement_id
+WHERE m.type = 'OUT' AND m.status = 'OK' AND m.transfer_id IS NULL
+  AND m.reverses_id IS NULL AND u.movement_id IS NULL;
+
+-- Price used to estimate what stock and projects are worth: the lowest current supplier price.
 CREATE VIEW v_low_stock AS
 SELECT * FROM v_current_stock WHERE on_hand <= reorder_level;
 
