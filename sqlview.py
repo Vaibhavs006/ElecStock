@@ -114,3 +114,42 @@ class TracedCursor:
         return row
 
 
+class MongoTrace(monitoring.CommandListener):
+    """Records MongoDB reads in the form you would type in mongosh."""
+
+    def __init__(self):
+        self._open = {}
+
+    def started(self, event):
+        if _trace.get() is None or event.command_name not in ("find", "update", "delete"):
+            return
+        c = event.command
+        if event.command_name == "find":
+            args = str(dict(c.get("filter", {})))
+            if c.get("projection"):
+                args += ", " + str(dict(c["projection"]))
+            text = f"db.{c['find']}.find({args})"
+            if c.get("sort"):
+                text += f"\n  .sort({dict(c['sort'])})"
+            if c.get("limit"):
+                text += f"\n  .limit({c['limit']})"
+        elif event.command_name == "update":
+            text = f"db.{c['update']}.replaceOne({dict(c['updates'][0]['q'])}, {{ v: …, jpeg: (binary data) }}, {{ upsert: true }})"
+        else:
+            text = f"db.{c['delete']}.deleteOne({dict(c['deletes'][0]['q'])})"
+        self._open[event.request_id] = add("mongo", text)
+
+    def succeeded(self, event):
+        entry = self._open.pop(event.request_id, None)
+        if entry:
+            entry["ms"] = event.duration_micros / 1000
+            batch = event.reply.get("cursor", {}).get("firstBatch")
+            entry["rows"] = len(batch) if batch is not None else event.reply.get("n")
+
+    def failed(self, event):
+        entry = self._open.pop(event.request_id, None)
+        if entry:
+            entry["error"] = "MongoDB did not answer"
+
+
+# ------------------------------------------------------------------ turning it into something readable
