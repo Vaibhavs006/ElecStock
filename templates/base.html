@@ -1,48 +1,63 @@
-<!doctype html>
+{% import "_ui.html" as ui with context %}<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0e2f26">
   <title>{% block title %}Inventory{% endblock %} · ElecStock</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  {% for f in ['ibm-plex-sans@5.0.20/latin-400','ibm-plex-sans@5.0.20/latin-500','ibm-plex-sans@5.0.20/latin-600','ibm-plex-mono@5.0.13/latin-400','ibm-plex-mono@5.0.13/latin-500'] %}<link href="https://cdn.jsdelivr.net/npm/@fontsource/{{ f }}.css" rel="stylesheet">
+  {% endfor %}<link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
 </head>
 <body>
+{% macro flashes() %}{% for cat, msg in get_flashed_messages(with_categories=true) %}<div class="alert alert-{{ cat }}" role="{{ 'alert' if cat == 'danger' else 'status' }}">{{ msg }}<button class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss"></button></div>{% endfor %}{% endmacro %}
 {% if session.user_id %}
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
-  <div class="container-fluid">
-    <a class="navbar-brand" href="{{ url_for('dashboard') }}">ElecStock</a>
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav"><span class="navbar-toggler-icon"></span></button>
-    <div class="collapse navbar-collapse" id="nav">
-      <ul class="navbar-nav me-auto">
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('dashboard') }}">Dashboard</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('movements') }}">Movements</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('pos') }}">Purchase Orders</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('suppliers') }}">Suppliers</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('reliability') }}">Reliability</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('forecast') }}">Forecast</a></li>
-        {% if session.role == 'ADMIN' %}
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('add_component') }}">+ Component</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('audit') }}">Audit Log</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('admin_users') }}">Users</a></li>
-        {% endif %}
-      </ul>
-      <form class="d-flex me-3" action="{{ url_for('search') }}">
-        <input class="form-control form-control-sm" name="q" maxlength="100" placeholder="Search datasheets…" value="{{ request.args.get('q','') }}">
-      </form>
-      <span class="navbar-text me-3">{{ session.username }} <span class="badge bg-secondary">{{ session.role }}</span></span>
-      <a class="btn btn-sm btn-outline-light" href="{{ url_for('logout') }}">Logout</a>
-    </div>
-  </div>
-</nav>
-{% endif %}
-<main class="container-fluid px-4">
-  {% for cat, msg in get_flashed_messages(with_categories=true) %}
-    <div class="alert alert-{{ cat }} alert-dismissible">{{ msg }}<button class="btn-close" data-bs-dismiss="alert"></button></div>
-  {% endfor %}
-  {% block content %}{% endblock %}
-</main>
+{% macro sqlform(cls) %}<form class="{{ cls }}" method="post" action="{{ url_for('sql_switch') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') if request.method == 'GET' else url_for(request.endpoint, **(request.view_args or {})) if request.endpoint else '/' }}">
+    <button class="btn btn-quiet sqlbtn" role="switch" aria-checked="{{ 'true' if session.show_sql else 'false' }}" title="Show the SQL behind each page">Show SQL<span class="dot"></span></button></form>{% endmacro %}
+{% macro link(endpoint, icon, text, also=()) %}<a class="link{{ ' on' if request.endpoint == endpoint or request.endpoint in also }}" href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ ui.ico(icon) }}{{ text }}</a>{% endmacro %}
+<div class="side offcanvas-lg offcanvas-start" id="side" tabindex="-1" aria-label="Menu"><nav class="side-in">
+  <a class="brand" href="{{ url_for('dashboard') }}">{{ ui.ico('logo') }}ElecStock</a>
+  {{ link('dashboard','home','Overview') }}
+  {{ link('inventory','box','Inventory',('component_detail','edit_component','add_component','search')) }}
+  {{ link('movements','swap','Take out / put in') }}
+  {{ link('history','back','History') }}
+  {{ link('stock_locations','pin','Locations') }}
+  {{ link('labels','qr','QR labels') }}
+  <div class="group">Purchasing</div>
+  {{ link('reorder','cart','What to order') }}
+  {{ link('pos','list','Orders',('po_detail',)) }}
+  {{ link('suppliers','truck','Suppliers') }}
+  <div class="group">Planning</div>
+  {{ link('projects','flag','Projects',('project_detail',)) }}
+  {{ link('forecast','trend','Forecast') }}
+  {% if session.role == 'ADMIN' %}<div class="group">Admin</div>
+  {{ link('admin_users','users','Users') }}
+  {{ link('audit','clock','Activity log') }}{% endif %}
+  {{ sqlform("d-sm-none px-2 pt-3") }}
+  <div class="who"><span class="navbar-text">{{ session.username }}<small>{{ session.role|capitalize }}</small></span><a href="{{ url_for('logout') }}" title="Log out" aria-label="Log out">{{ ui.ico('out') }}</a></div>
+</nav></div>
+<div class="main">
+  <header class="top">
+    <button class="btn btn-quiet d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#side" aria-label="Open menu">{{ ui.ico('menu') }}</button>
+    <form class="find" action="{{ url_for('search') }}" role="search">{{ ui.ico('search') }}<input class="form-control" name="q" type="search" maxlength="100" placeholder="Search parts and datasheets" aria-label="Search parts and datasheets" value="{{ request.args.get('q','') if request.endpoint == 'search' }}"></form>
+    {% set n = current_alerts()|length %}
+    <a class="btn btn-quiet ms-auto" href="{{ url_for('dashboard') }}#alerts">{{ ui.ico('bell') }}<span class="visually-hidden">Alerts</span><span class="badge rounded-pill {{ 'bg-danger' if n else 'bg-secondary' }}">{{ n }}</span></a>
+    {{ sqlform("d-none d-sm-block") }}
+    {% if request.endpoint != 'movements' %}<a class="btn btn-primary" href="{{ url_for('movements') }}">{{ ui.ico('swap') }}<span class="d-none d-md-inline">Take out / put in</span></a>{% endif %}
+  </header>
+  <main class="page">
+    <div class="head"><div class="t"><h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>{% block sub %}{% endblock %}</div>{% block actions %}{% endblock %}</div>
+    {{ flashes() }}
+    {% block content %}{% endblock %}
+    {% set s = sql_panel() %}{% if s %}<section class="sql" id="sql" aria-label="SQL behind this page"><div class="cap"><h2>Behind this page</h2><span>{{ s.page.count + (s.saved.count if s.saved else 0) }} statements, {{ '%.0f'|format(s.page.ms + (s.saved.ms if s.saved else 0)) }} ms</span></div>
+      {% if s.saved %}<h3>What saving just did</h3>{{ ui.concepts(s.saved.concepts) }}{{ ui.queries(s.saved.page) }}{{ ui.code(s.saved.code) }}<hr>{% endif %}
+      {% if s.page.page %}<h3>{{ 'Loading the page' if s.saved else 'Ideas used here' }}</h3>{{ ui.concepts(s.page.concepts) }}<h3>Statements, in the order they ran</h3>{{ ui.queries(s.page.page) }}{% else %}<p>This page needed no queries of its own.</p>{% endif %}
+      {{ ui.code(s.page.code) }}
+      {% if s.page.menu %}<details class="obj"><summary>Also run on every page: alerts and photos ({{ s.page.menu|length }})</summary>{{ ui.queries(s.page.menu) }}</details>{% endif %}</section>
+    <a class="sqljump" href="#sql">SQL <b>{{ s.page.count + (s.saved.count if s.saved else 0) }}</b></a>{% endif %}
+  </main>
+</div>
+{% else %}{% block gate %}{% endblock %}{% endif %}
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 {% block scripts %}{% endblock %}
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
