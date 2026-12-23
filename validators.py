@@ -94,6 +94,22 @@ def validate_price(f, supplier_ids):
     return {"supplier_id": sid, "unit_price": price}, e
 
 
+def validate_project(f):
+    e = {}
+    name = " ".join(f.get("name", "").split())
+    team = " ".join(f.get("team", "").split())
+    d = _date(f.get("deadline_date"))
+    if not 3 <= len(name) <= 120 or not RE_NAME.match(name):
+        e["name"] = "Name must be 3–120 characters (letters, digits, spaces, . , & -)."
+    if team and (len(team) > 80 or not RE_NAME.match(team)):
+        e["team"] = "Team can be up to 80 characters (letters, digits, spaces, . , & -)."
+    if d is None:
+        e["deadline_date"] = "Enter a valid deadline date."
+    elif not 2020 <= d.year <= 2100:
+        e["deadline_date"] = "Deadline year must be between 2020 and 2100."
+    return {"name": name, "team": team, "deadline_date": d}, e
+
+
     today = today or date.today()
     e = {}
     cid, pid = _int(f.get("component_id")), f.get("project_id") or None
