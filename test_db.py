@@ -4,6 +4,8 @@ Run:  .venv/bin/python test_db.py
 Every test that writes runs inside a transaction that is rolled back, so the
 seeded data is left unchanged.
 """
+import threading
+
 import mysql.connector
 from werkzeug.security import generate_password_hash
 
@@ -223,6 +225,48 @@ def _(cur):
     assert cur.fetchone()[0] == 18
 
 
+# ---------------------------------------------------------------- concurrency
+@test("T22", "Concurrency", "owner", "8 simultaneous issues of the last units: exactly one is OK, stock never goes negative")
+def _(cur):
+    # needs real commits from separate connections, so it uses its own component and removes it afterwards
+    conn = cur._connection
+    cur.execute("INSERT INTO COMPONENT(part_number,name,category) VALUES ('TEST-RACE-1','concurrency test','Other')")
+    cid = cur.lastrowid
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (%s,'IN',10,'2026-11-01',1)", (cid,))
+    conn.commit()
+    try:
+        barrier, errors = threading.Barrier(8), []
+
+        def issue():
+            c = connect(WEB)
+            try:
+                k = c.cursor()
+                barrier.wait()
+                k.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) "
+                          "VALUES (%s,'OUT',8,'2026-11-02',1)", (cid,))
+                c.commit()
+            except mysql.connector.Error as e:
+                errors.append(e.msg)
+            finally:
+                c.close()
+        threads = [threading.Thread(target=issue) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        cur.execute("SELECT SUM(type='OUT' AND status='OK'), SUM(status='REJECTED') FROM STOCK_MOVEMENT WHERE component_id=%s", (cid,))
+        ok, rejected = cur.fetchone()
+        assert not errors and (ok, rejected) == (1, 7), (ok, rejected, errors)
+    finally:
+        cur.execute("DELETE a FROM AUDIT_LOG a JOIN STOCK_MOVEMENT m ON a.table_name='STOCK_MOVEMENT' "
+                    "AND a.row_id = CAST(m.movement_id AS CHAR) WHERE m.component_id=%s", (cid,))
+        cur.execute("DELETE FROM AUDIT_LOG WHERE table_name='COMPONENT' AND row_id=%s", (str(cid),))
+        cur.execute("DELETE FROM STOCK_MOVEMENT WHERE component_id=%s", (cid,))
+        cur.execute("DELETE FROM COMPONENT WHERE component_id=%s", (cid,))
+        conn.commit()
+
+
+# ---------------------------------------------------------------- delivery transaction
 if __name__ == "__main__":
     for tid, cat, who, desc, ok, note in results:
         print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
