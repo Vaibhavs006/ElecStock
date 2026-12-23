@@ -367,6 +367,33 @@ def suppliers():
 
 
 # ---------------------------------------------------------------- projects
+@app.route("/projects", methods=["GET", "POST"])
+@login_required
+def projects():
+    errors, form = {}, {}
+    if request.method == "POST":
+        if session["role"] != "ADMIN":
+            abort(403)
+        form, errors = validate_project(request.form)
+        if not errors:
+            new = execute("INSERT INTO PROJECT(name,team,deadline_date) VALUES (%s,%s,%s)",
+                          (form["name"], form["team"] or None, form["deadline_date"]), user_id=uid())
+            flash(f"{form['name']} added. Now list the parts it needs.", "success")
+            return redirect(url_for("project_detail", project_id=new))
+        flash_errors(errors)
+    rows = query("SELECT p.*, COALESCE(SUM(d.qty),0) AS issued, COALESCE(SUM(d.qty * pr.unit_price),0) AS cost, "
+                 "(SELECT COUNT(*) FROM PROJECT_PART pp WHERE pp.project_id=p.project_id) AS listed "
+                 "FROM PROJECT p LEFT JOIN v_demand d USING(project_id) LEFT JOIN v_component_price pr "
+                 "ON pr.component_id=d.component_id GROUP BY p.project_id "
+                 "ORDER BY p.deadline_date < CURDATE(), ABS(DATEDIFF(p.deadline_date, CURDATE()))")
+    for p in rows:
+        parts = project_parts(p["project_id"]) if p["listed"] else []
+        need = sum(x["need"] for x in parts)
+        p["percent"] = 100 * sum(min(x["taken"], x["need"]) for x in parts) // need if need else 0
+        p["short"] = sum(1 for x in parts if x["short"])
+    return render_template("projects.html", projects=rows, errors=errors, form=form, today=date.today())
+
+
 # ---------------------------------------------------------------- stock movements
 @app.route("/movements", methods=["GET", "POST"])
 @login_required

@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Projects{% endblock %}
+{% block sub %}<p>List what each project needs, then take it out or order it in one go.</p>{% endblock %}
+{% block actions %}{% if session.role == 'ADMIN' %}{{ ui.opener('project-form','New project') }}{% endif %}{% endblock %}
+{% block content %}
+<div class="cards">{% for p in projects %}{% set left = (p.deadline_date - today).days %}<a class="pcard{{ ' past' if left < 0 }}" href="{{ url_for('project_detail', project_id=p.project_id) }}">
+<span class="day"><b>{{ p.deadline_date.day }}</b>{{ p.deadline_date.strftime('%b %Y') }}</span><span class="b"><strong>{{ p.name }}</strong><small>{{ p.team or 'No team' }}</small>
+{% if p.listed %}<svg class="bar" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="{{ p.percent }} percent of its parts taken"><rect class="bg" width="100" height="6"/><rect class="ok" width="{{ p.percent }}" height="6"/></svg><small>{{ p.percent }}% of {{ p.listed }} part{{ 's' if p.listed != 1 }} taken{% if p.short %}, <span class="text-danger">{{ p.short }} missing</span>{% endif %}</small>{% endif %}</span>
+<span class="r">{{ ui.left(left) }}<small>{{ p.cost|money }} used</small></span></a>{% else %}<div class="panel empty">No projects yet.</div>{% endfor %}</div>
+<details class="how"><summary>How this works</summary><p>Cost is what was taken out (view <code>v_demand</code>) at each part's lowest current supplier price (view <code>v_component_price</code>), so it is an estimate. Deadlines also raise the forecast.</p></details>
+{% if session.role == 'ADMIN' %}{% call ui.dialog('project-form','New project','Add project',open=errors) %}{{ ui.project_fields(errors, form) }}{% endcall %}{% endif %}
+{% endblock %}
