@@ -724,11 +724,22 @@ def pos():
             except mysql.connector.Error as e:
                 field, msg = db_error_message(e)
                 errors[field or "_form"] = msg
-        flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
-    rows = query("SELECT po.*, s.name supplier, COUNT(i.component_id) n_items, COALESCE(SUM(i.quantity),0) total_qty "
+        flash_errors(errors)
+    show, q = request.args.get("show", ""), " ".join(request.args.get("q", "").split())[:100]
+    where = {"open": "po.status='OPEN'", "late": "po.status='OPEN' AND po.promised_date < CURDATE()",
+             "delivered": "po.status='DELIVERED'", "cancelled": "po.status='CANCELLED'"}.get(show, "1=1")
+    params = (like(q), like(q).replace("#", ""))
+    where += " AND (s.name LIKE %s OR po.po_id LIKE %s)"
+    pg = page_of(query(f"SELECT COUNT(*) n FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) WHERE {where}",
+                       params, one=True)["n"], 20)
+    rows = query("SELECT po.*, s.name supplier, COUNT(i.component_id) n_items, COALESCE(SUM(i.quantity),0) total_qty, "
+                 "SUM(i.quantity * cs.unit_price) AS cost "
                  "FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) LEFT JOIN PO_ITEM i USING(po_id) "
-                 "GROUP BY po.po_id ORDER BY po.po_id DESC")
-    return render_template("pos.html", pos=rows, suppliers=sups, today=date.today(), errors=errors, form=form)
+                 "LEFT JOIN COMPONENT_SUPPLIER cs ON cs.component_id=i.component_id AND cs.supplier_id=po.supplier_id "
+                 f"WHERE {where} GROUP BY po.po_id ORDER BY po.po_id DESC LIMIT %s OFFSET %s", params + (pg["size"], pg["offset"]))
+    return render_template("pos.html", pos=rows, pg=pg, show=show, q=q, suppliers=sups, today=date.today(), errors=errors, form=form)
+
+
 
 
 @app.route("/pos/<int:po_id>", methods=["GET", "POST"])
