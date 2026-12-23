@@ -147,6 +147,72 @@ def uid():
     return session.get("user_id")
 
 
+def current_alerts():
+    if "alerts" not in g:
+        with sqlview.shared():
+            g.alerts = alerts(date.today()) if "user_id" in session else []
+    return g.alerts
+
+
+app.jinja_env.globals["current_alerts"] = current_alerts
+def photo_url(part_number):
+    if "photos" not in g:
+        with sqlview.shared():
+            g.photos = photo_versions()
+    v = g.photos.get(part_number)
+    return url_for("component_photo", part_number=part_number, v=v) if v else None
+
+
+def page_of(total, size):
+    """Page numbers for a list: which one was asked for, how many there are, and where it starts."""
+    pages = max(1, -(-total // size))
+    page = min(max(request.args.get("page", 1, type=int), 1), pages)
+    return {"page": page, "pages": pages, "total": total, "size": size, "offset": (page - 1) * size}
+
+
+app.jinja_env.globals["photo_url"] = photo_url
+app.jinja_env.filters["money"] = lambda v: f"₹{float(v):,.0f}" if float(v) >= 100 else f"₹{float(v):,.2f}"
+app.jinja_env.filters["nice"] = lambda d: f"{d.day} {d:%b %Y}"
+app.jinja_env.filters["n"] = lambda v: f"{int(v):,}"
+
+
+def flash_errors(errors):
+    n = len(errors)
+    flash("Not saved yet. Please check the highlighted field." if n == 1 else
+          f"Not saved yet. Please check the {n} highlighted fields.", "danger")
+
+
+def locations():
+    return query("SELECT * FROM LOCATION ORDER BY location_id")
+
+
+def like(q):
+    """A LIKE pattern that finds q anywhere, treating % and _ as ordinary characters."""
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def day_arg(name):
+    v = request.args.get(name, "").strip()
+    try:
+        return date.fromisoformat(v) if v else None
+    except ValueError:
+        abort(400, "Dates must look like 2026-11-30")
+
+
+def monthly_use(component_id):
+    rows = query("SELECT YEAR(moved_on) y, MONTH(moved_on) m, SUM(qty) q FROM v_demand WHERE component_id=%s "
+                 "GROUP BY YEAR(moved_on), MONTH(moved_on) ORDER BY y, m", (component_id,))
+    return {"labels": [date(r["y"], r["m"], 1).strftime("%b %y") for r in rows], "values": [int(r["q"]) for r in rows]}
+
+
+def stock_map():
+    """{component: {location: on hand}} for the live "available" line on the forms."""
+    out = {}
+    for row in query("SELECT component_id, location_id, on_hand FROM v_location_stock"):
+        out.setdefault(row["component_id"], {})[row["location_id"]] = int(row["on_hand"])
+    return out
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     errors, form = {}, {}
