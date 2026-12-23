@@ -8,7 +8,10 @@ import os
 from contextlib import contextmanager
 
 import mysql.connector
+from mysql.connector import errorcode
 from pymongo import MongoClient
+
+import sqlview
 
 MYSQL_CFG = dict(
     host=os.getenv("MYSQL_HOST", "127.0.0.1"),
@@ -25,6 +28,7 @@ def get_conn(user_id=None):
     conn = mysql.connector.connect(**MYSQL_CFG)
     if user_id is not None:
         cur = conn.cursor()
+        cur = sqlview.TracedCursor(cur) if sqlview.is_on() else cur
         # session variable read by the AUDIT_LOG triggers
         cur.execute("SET @app_user_id = %s", (user_id,))
         cur.close()
@@ -35,11 +39,17 @@ def get_conn(user_id=None):
 def cursor(user_id=None, dictionary=True):
     conn = get_conn(user_id)
     cur = conn.cursor(dictionary=dictionary)
+    if sqlview.is_on():
+        cur = sqlview.TracedCursor(cur)
     try:
         yield cur
         conn.commit()
+        if getattr(cur, "wrote", False):
+            sqlview.add("sql", "COMMIT")
     except Exception:
         conn.rollback()
+        if getattr(cur, "wrote", False):
+            sqlview.add("sql", "ROLLBACK")
         raise
     finally:
         cur.close()
@@ -60,6 +70,21 @@ def execute(sql, params=(), user_id=None):
         return cur.lastrowid
 
 
+def transaction(fn, user_id=None, retries=3):
+    """Run fn(cursor) as ONE transaction: everything it writes is saved, or nothing is.
+
+    If InnoDB picks this transaction as a deadlock victim it has already been
+    rolled back, so it is safe to run again.
+    """
+    for attempt in range(retries):
+        try:
+            with cursor(user_id) as cur:
+                return fn(cur)
+        except mysql.connector.Error as e:
+            if e.errno != errorcode.ER_LOCK_DEADLOCK or attempt == retries - 1:
+                raise
+
+
 def call_proc(name, args, user_id=None, session_vars=None):
     with cursor(user_id) as cur:
         for var, val in (session_vars or {}).items():
@@ -78,5 +103,5 @@ _mongo = None
 def mongo():
     global _mongo
     if _mongo is None:
-        _mongo = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000)
+        _mongo = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000, event_listeners=[sqlview.MongoTrace()])
     return _mongo[MONGO_DB]
