@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Locations{% endblock %}
+{% block sub %}<p>Where the stock is kept, and moving it around.</p>{% endblock %}
+{% block actions %}{% if session.role == 'ADMIN' %}{{ ui.opener('new-location','New location','btn-quiet') }}{% endif %}{% endblock %}
+{% block content %}
+<div class="row g-3">
+<div class="col-lg-4 order-lg-2"><div class="panel"><div class="cap"><h2>Move stock</h2></div>
+  {% if locations|length < 2 %}<p class="muted mb-0">Everything is in {{ locations[0].name }}. Add a second location to start moving stock between them.</p>{% else %}{% set e = errors if form.from_id is defined else {} %}
+  <form method="post" novalidate data-stock="stock-map" data-from="from_id">{{ csrf() }}<input type="hidden" name="action" value="transfer">
+    {% call ui.field(e,'component_id','Part') %}<select class="form-select mono{{ inv(e,'component_id') }}" id="f-component_id" name="component_id" required>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if form.component_id == c.component_id }}>{{ c.part_number }}</option>{% endfor %}</select>{% endcall %}
+    {% call ui.field(e,'from_id','From') %}<select class="form-select{{ inv(e,'from_id') }}" id="f-from_id" name="from_id" required>{% for l in locations %}<option value="{{ l.location_id }}" {{ 'selected' if form.from_id == l.location_id }}>{{ l.name }}</option>{% endfor %}</select>{% endcall %}
+    {% call ui.field(e,'to_id','To') %}<select class="form-select{{ inv(e,'to_id') }}" id="f-to_id" name="to_id" required>{% for l in locations %}<option value="{{ l.location_id }}" {{ 'selected' if (form.to_id or locations[1].location_id) == l.location_id }}>{{ l.name }}</option>{% endfor %}</select>{% endcall %}
+    {% call ui.field(e,'qty','Quantity') %}<input class="form-control{{ inv(e,'qty') }}" id="f-qty" type="number" inputmode="numeric" name="qty" min="1" max="100000" step="1" value="{{ request.form.qty if e else '' }}" required>{% endcall %}
+    <div class="avail" data-avail role="status"></div>
+    <button class="btn btn-primary w-100">Transfer</button>
+  </form>{% endif %}</div></div>
+<div class="col-lg-8 order-lg-1">
+  <div class="panel"><div class="cap"><h2>Stock by location</h2></div><div class="table-responsive"><table class="table"><thead><tr><th>Part</th>{% for l in locations %}<th class="text-end">{{ l.name }}</th>{% endfor %}<th class="text-end">Total</th></tr></thead><tbody>
+  {% for (cid, part), by in stock.items() %}<tr><td><a class="mono" href="{{ url_for('component_detail', component_id=cid) }}">{{ part }}</a></td>{% for l in locations %}<td class="text-end {{ 'muted' if not by.get(l.location_id) }}">{{ by.get(l.location_id, 0)|n }}</td>{% endfor %}<td class="text-end fw-semibold">{{ by.values()|sum|n }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+  <div class="panel"><div class="cap"><h2>Recent transfers</h2></div><table class="table"><tbody>
+  {% for t in recent %}<tr><td><span class="mono">{{ t.part_number }}</span><div class="muted small">{{ t.username }}, {{ t.moved_on|nice }}</div></td><td class="num">{{ t.qty|n }}</td><td>{{ t.src }}{% if t.status != 'REJECTED' %} → {{ t.dst }}{% endif %}</td><td class="num">{% if t.status == 'REJECTED' %}<span class="tag red">Rejected</span>{% endif %}</td></tr>
+  {% else %}<tr><td class="empty">No transfers yet.</td></tr>{% endfor %}</tbody></table></div>
+</div>
+</div>
+{% if session.role == 'ADMIN' %}{% set e = errors if form.name is defined else {} %}{% call ui.dialog('new-location','New location','Add location',open=e) %}<input type="hidden" name="action" value="add_location">
+{% call ui.field(e,'name','Name',hint='For example Electronics Lab, or Shelf B') %}<input class="form-control{{ inv(e,'name') }}" id="f-name" name="name" value="{{ form.name or '' }}" minlength="2" maxlength="80" required>{% endcall %}{% endcall %}{% endif %}
+{% endblock %}
+{% block scripts %}<script type="application/json" id="stock-map">{{ stock_map|tojson }}</script>{% endblock %}

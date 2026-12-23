@@ -594,6 +594,68 @@ def history():
 
 
 # ---------------------------------------------------------------- locations & transfers
+def _transfer(cur, form):
+    """Move stock between locations: an OUT and an IN saved together. Returns the trigger's decision on the OUT."""
+    cur.execute("INSERT INTO STOCK_TRANSFER(created_by) VALUES (%s)", (uid(),))
+    tid = cur.lastrowid
+    sql = ("INSERT INTO STOCK_MOVEMENT(component_id,location_id,transfer_id,type,qty,moved_on,recorded_by) "
+           "VALUES (%s,%s,%s,%s,%s,%s,%s)")
+    cur.execute(sql, (form["component_id"], form["from_id"], tid, "OUT", form["qty"], date.today(), uid()))
+    cur.execute("SELECT status FROM STOCK_MOVEMENT WHERE movement_id=%s", (cur.lastrowid,))
+    status = cur.fetchone()["status"]
+    if status == "OK":  # a rejected OUT is kept on record, but nothing arrives
+        cur.execute(sql, (form["component_id"], form["to_id"], tid, "IN", form["qty"], date.today(), uid()))
+    return status
+
+
+@app.route("/locations", methods=["GET", "POST"])
+@login_required
+def stock_locations():
+    locs = locations()
+    components = query("SELECT component_id, part_number FROM COMPONENT ORDER BY part_number")
+    errors, form = {}, {}
+    if request.method == "POST":
+        action = request.form.get("action")
+        try:
+            if action == "add_location":
+                if session["role"] != "ADMIN":
+                    abort(403)
+                form, errors = validate_location(request.form)
+                if not errors:
+                    execute("INSERT INTO LOCATION(name) VALUES (%s)", (form["name"],), user_id=uid())
+                    flash(f"Location {form['name']} added", "success")
+                    return redirect(url_for("stock_locations"))
+            elif action == "transfer":
+                form, errors = validate_transfer(request.form, {c["component_id"] for c in components},
+                                                 {x["location_id"] for x in locs})
+                if not errors:
+                    if transaction(lambda cur: _transfer(cur, form), user_id=uid()) == "OK":
+                        flash(f"Moved {form['qty']:,} units", "success")
+                    else:
+                        have = query("SELECT on_hand FROM v_location_stock WHERE component_id=%s AND location_id=%s",
+                                     (form["component_id"], form["from_id"]), one=True)
+                        flash(f"Not enough stock: only {int(have['on_hand']):,} at that location. Nothing was moved.", "danger")
+                    return redirect(url_for("stock_locations"))
+            else:
+                abort(400, "Unknown action")
+        except mysql.connector.Error as e:
+            field, msg = db_error_message(e)
+            errors[field or "_form"] = msg
+        flash_errors(errors)
+    stock = {}
+    for row in query("SELECT * FROM v_location_stock ORDER BY part_number"):
+        stock.setdefault((row["component_id"], row["part_number"]), {})[row["location_id"]] = row["on_hand"]
+    recent = query("SELECT o.*, c.part_number, a.name src, b.name dst, u.username FROM STOCK_MOVEMENT o "
+                   "JOIN COMPONENT c USING(component_id) JOIN LOCATION a ON a.location_id=o.location_id "
+                   "JOIN APP_USER u ON u.user_id=o.recorded_by "
+                   "LEFT JOIN STOCK_MOVEMENT i ON i.transfer_id=o.transfer_id AND i.type='IN' "
+                   "LEFT JOIN LOCATION b ON b.location_id=i.location_id "
+                   "WHERE o.transfer_id IS NOT NULL AND o.type='OUT' ORDER BY o.movement_id DESC LIMIT 10")
+    return render_template("locations.html", locations=locs, components=components, stock=stock, recent=recent, stock_map=stock_map(),
+                           errors=errors, form=form)
+
+
+# ---------------------------------------------------------------- reorder suggestions
 
 
 # ---------------------------------------------------------------- purchase orders
