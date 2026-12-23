@@ -338,6 +338,34 @@ def _(cur):
 
 
 # ---------------------------------------------------------------- forecast rules
+@test("T26", "Forecast", "elec_web", "Stored procedure and Python forecast agree for every component")
+def _(cur):
+    from forecasting import forecast_all
+    for cid, fc in forecast_all().items():
+        sp = forecast(cur, cid)
+        assert sp["month"] == fc["month"] and float(sp["factor"]) == (fc["ma_factor"] or 1), (sp, fc["ma_factor"])
+        assert abs(float(sp["qty"]) - fc["ma_next"]) <= 0.05 + 0.005 * fc["ma_next"], (sp, fc["ma_next"])
+
+
+@test("T27", "Forecast", "owner", "The unfinished current month is not averaged")
+def _(cur):
+    # an issue dated today makes the target next month, but must not change the average
+    cur.execute("SELECT COALESCE(SUM(qty),0)/3 FROM STOCK_MOVEMENT WHERE component_id=5 AND type='OUT' AND status='OK' "
+                "AND transfer_id IS NULL AND moved_on < DATE_FORMAT(CURDATE(),'%Y-%m-01') "
+                "AND moved_on >= DATE_FORMAT(CURDATE(),'%Y-%m-01') - INTERVAL 3 MONTH")
+    complete = float(cur.fetchone()[0])
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (5,'OUT',1,CURDATE(),1)")
+    fc = forecast(cur, 5)
+    assert abs(float(fc["qty"]) / float(fc["factor"]) - complete) < 0.1, (fc, complete)
+
+
+@test("T28", "Forecast", "elec_web", "Months before a deadline are raised, the month after it is not")
+def _(cur):
+    spikes = {m: forecast(cur, 5, f"2026-{m:02d}-01")["spike"] for m in (3, 4, 7, 8, 11)}
+    assert spikes == {3: 1, 4: 0, 7: 1, 8: 0, 11: 1}, spikes
+
+
+# ---------------------------------------------------------------- undo & parts lists
 if __name__ == "__main__":
     for tid, cat, who, desc, ok, note in results:
         print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
