@@ -1,27 +1,11 @@
-{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Add component{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}{{ 'Edit ' ~ component.part_number if component else 'Add a part' }}{% endblock %}
 {% block content %}
-<div class="card p-4" style="max-width:600px">
-  <h5>Add component</h5>
-  <p class="small text-muted">Fields marked {{ req() }} are required.</p>
-  {{ err(errors,'_form') }}
-  <form method="post" novalidate>
-    {{ csrf() }}
-    <label class="form-label">Part number {{ req() }}</label>
-    <input class="form-control{{ inv(errors,'part_number') }}" name="part_number" value="{{ form.part_number or '' }}" required minlength="3" maxlength="50" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{2,49}" placeholder="e.g. RES-10K-0805">
-    {{ err(errors,'part_number') }}
-    <label class="form-label mt-2">Name {{ req() }}</label>
-    <input class="form-control{{ inv(errors,'name') }}" name="name" value="{{ form.name or '' }}" required minlength="3" maxlength="120">
-    {{ err(errors,'name') }}
-    <label class="form-label mt-2">Category {{ req() }}</label>
-    <select class="form-select{{ inv(errors,'category') }}" name="category" required>
-      <option value="">Select a category</option>
-      {% for c in categories %}<option {{ 'selected' if form.category == c }}>{{ c }}</option>{% endfor %}
-    </select>
-    {{ err(errors,'category') }}
-    <label class="form-label mt-2">Reorder level {{ req() }}</label>
-    <input class="form-control{{ inv(errors,'reorder_level') }}" name="reorder_level" type="number" min="0" max="100000" step="1" value="{{ form.reorder_level if form.reorder_level is not none else 0 }}" required>
-    {{ err(errors,'reorder_level') }}
-    <button class="btn btn-primary mt-3">Add component</button>
-  </form>
-</div>
+<div class="row"><div class="col-lg-7 col-xl-6"><div class="panel">{{ err(errors,'_form') }}
+<form method="post" novalidate>{{ csrf() }}
+  {% call ui.field(errors,'part_number','Part number',hint="Can't be changed later, because it links to the datasheet." if component else 'For example RES-10K-0805') %}<input class="form-control mono{{ inv(errors,'part_number') }}" id="f-part_number" name="part_number" value="{{ form.part_number or '' }}" required minlength="3" maxlength="50" {{ 'readonly' if component }}>{% endcall %}
+  {% call ui.field(errors,'name','Name') %}<input class="form-control{{ inv(errors,'name') }}" id="f-name" name="name" value="{{ form.name or '' }}" required minlength="3" maxlength="120">{% endcall %}
+  {% call ui.field(errors,'category','Type') %}<select class="form-select{{ inv(errors,'category') }}" id="f-category" name="category" required><option value="">Choose a type</option>{% for c in categories %}<option {{ 'selected' if form.category == c }}>{{ c }}</option>{% endfor %}</select>{% endcall %}
+  {% call ui.field(errors,'reorder_level','Reorder level',hint='You get an alert when stock drops to this number.') %}<input class="form-control{{ inv(errors,'reorder_level') }}" id="f-reorder_level" name="reorder_level" type="number" min="0" max="100000" step="1" value="{{ request.form.reorder_level if errors else form.reorder_level|default(0) }}" required>{% endcall %}
+  <button class="btn btn-primary">{{ 'Save changes' if component else 'Add part' }}</button> <a class="btn btn-quiet" href="{{ url_for('component_detail', component_id=component.component_id) if component else url_for('inventory') }}">Cancel</a>
+</form></div></div></div>
 {% endblock %}

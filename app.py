@@ -308,16 +308,37 @@ def add_component():
         form, errors = validate_component(request.form)
         if not errors:
             try:
-                execute("INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES (%s,%s,%s,%s)",
-                        (form["part_number"], form["name"], form["category"], form["reorder_level"]), user_id=uid())
-                flash(f"Component {form['part_number']} added", "success")
-                return redirect(url_for("dashboard"))
+                new = execute("INSERT INTO COMPONENT(part_number,name,category,reorder_level) VALUES (%s,%s,%s,%s)",
+                              (form["part_number"], form["name"], form["category"], form["reorder_level"]), user_id=uid())
+                flash(f"{form['part_number']} added", "success")
+                return redirect(url_for("component_detail", component_id=new))
             except mysql.connector.Error as e:
                 field, msg = db_error_message(e)
                 errors[field or "_form"] = msg
         if errors:
-            flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
-    return render_template("component_form.html", errors=errors, form=form, categories=CATEGORIES)
+            flash_errors(errors)
+    return render_template("component_form.html", errors=errors, form=form, categories=CATEGORIES, component=None)
+
+
+@app.route("/components/<int:component_id>/edit", methods=["GET", "POST"])
+@admin_required
+def edit_component(component_id):
+    c = query("SELECT * FROM COMPONENT WHERE component_id=%s", (component_id,), one=True) or abort(404)
+    errors, form = {}, c
+    if request.method == "POST":
+        # part_number links to the MongoDB spec document, so it is fixed after creation
+        form, errors = validate_component({**request.form.to_dict(), "part_number": c["part_number"]})
+        if not errors:
+            try:
+                execute("UPDATE COMPONENT SET name=%s, category=%s, reorder_level=%s WHERE component_id=%s",
+                        (form["name"], form["category"], form["reorder_level"], component_id), user_id=uid())
+                flash("Changes saved", "success")
+                return redirect(url_for("component_detail", component_id=component_id))
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        flash_errors(errors)
+    return render_template("component_form.html", errors=errors, form=form, categories=CATEGORIES, component=c)
 
 
 @app.route("/suppliers", methods=["GET", "POST"])
