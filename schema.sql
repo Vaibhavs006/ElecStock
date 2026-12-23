@@ -232,6 +232,14 @@ BEGIN
             @app_user_id);
 END$$
 
+CREATE TRIGGER trg_supplier_after_insert
+AFTER INSERT ON SUPPLIER
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('SUPPLIER', NEW.supplier_id, CONCAT('INSERT ',NEW.name), @app_user_id);
+END$$
+
 -- login lockout / unlock events (password_hash is never written to the log)
 CREATE TRIGGER trg_user_after_update
 AFTER UPDATE ON APP_USER
