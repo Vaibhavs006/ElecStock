@@ -267,6 +267,28 @@ def _(cur):
 
 
 # ---------------------------------------------------------------- delivery transaction
+@test("T23", "Transactions", "elec_web", "PO delivery that fails part-way leaves the order OPEN and books no stock")
+def _(cur):
+    import app as web
+    cur.execute("SELECT po_id, order_date FROM PURCHASE_ORDER WHERE status='OPEN' ORDER BY po_id LIMIT 1")
+    po, ordered = cur.fetchone()
+
+    def deliver_then_fail(c):
+        web._deliver_po(c, po, ordered, 1)
+        c.execute("SELECT COUNT(*) n FROM STOCK_MOVEMENT WHERE po_id=%s", (po,))
+        assert c.fetchone()["n"] > 0, "nothing was booked before the failure"
+        raise RuntimeError("simulated crash")
+    with web.app.test_request_context():
+        web.session["user_id"] = 1
+        try:
+            web.transaction(deliver_then_fail, user_id=1)
+        except RuntimeError:
+            pass
+    cur.execute("SELECT status, (SELECT COUNT(*) FROM STOCK_MOVEMENT WHERE po_id=%s) FROM PURCHASE_ORDER WHERE po_id=%s", (po, po))
+    assert cur.fetchone() == ("OPEN", 0)
+
+
+# ---------------------------------------------------------------- locations & transfers
 if __name__ == "__main__":
     for tid, cat, who, desc, ok, note in results:
         print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
