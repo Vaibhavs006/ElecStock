@@ -1,17 +1,27 @@
 """Flask app: Inventory Management System for Electrical Components."""
+import io
 import os
 import secrets
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import wraps
+from itertools import groupby
 
 import mysql.connector
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+import segno
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db import call_proc, execute, mongo, query
-from forecasting import forecast_component
-from validators import (CATEGORIES, db_error_message, validate_component, validate_delivery, validate_login,
-                        validate_movement, validate_po, validate_po_item, validate_search, validate_supplier)
+import sqlview
+from audit_text import describe
+from db import call_proc, execute, mongo, query, transaction
+from exports import to_csv, to_pdf
+from forecasting import forecast_all
+from photos import MAX_UPLOAD, get_photo, photo_versions, remove_photo, save_photo
+from planning import alerts, project_parts, reorder_suggestions, runs_out
+from validators import (CATEGORIES, ROLES, db_error_message, validate_basket, validate_component, validate_delivery,
+                        validate_location, validate_login, validate_po, validate_po_item, validate_price,
+                        validate_project, validate_project_part, validate_reorder, validate_search, validate_supplier,
+                        validate_transfer, validate_user)
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
@@ -21,6 +31,9 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
     MAX_CONTENT_LENGTH=64 * 1024,
 )
+
+if os.getenv("BEHIND_HTTPS") == "1":  # set by serve_demo.py: visitors arrive over https only
+    app.config["SESSION_COOKIE_SECURE"] = True
 
 MAX_FAILED_LOGINS = 5
 LOCK_MINUTES = 15
