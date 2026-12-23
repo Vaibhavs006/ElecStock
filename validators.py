@@ -7,6 +7,7 @@ these checks give the user a clear message for every wrong field at once.
 """
 import re
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 CATEGORIES = ("Resistor", "Capacitor", "IC", "LED", "Transistor", "Other")
 ROLES = ("MEMBER", "ADMIN")
@@ -244,13 +245,13 @@ def validate_po_item(f, component_ids):
     e = {}
     cid, qty = _int(f.get("component_id")), _int(f.get("quantity"))
     if cid not in component_ids:
-        e["component_id"] = "Choose a component from the list."
+        e["component_id"] = "Choose a part."
     if qty is None or not 1 <= qty <= MAX_QTY:
         e["quantity"] = f"Quantity must be a whole number from 1 to {MAX_QTY}."
     return {"component_id": cid, "quantity": qty}, e
 
 
-def validate_delivery(f, order_date, n_items, today=None):
+def validate_delivery(f, order_date, n_items, location_ids, today=None):
     today = today or date.today()
     e = {}
     d = _date(f.get("delivered_date") or today.isoformat())
@@ -262,7 +263,10 @@ def validate_delivery(f, order_date, n_items, today=None):
         e["delivered_date"] = "Delivery date cannot be before the order date."
     elif d > today:
         e["delivered_date"] = "Delivery date cannot be in the future."
-    return {"delivered_date": d}, e
+    lid = _int(f.get("location_id"))
+    if lid not in location_ids:
+        e["location_id"] = "Choose where the parts are stored."
+    return {"delivered_date": d, "location_id": lid}, e
 
 
 def validate_search(q):
@@ -275,6 +279,11 @@ def validate_search(q):
 # --------------------------------------------------------------- layer 3 -> UI
 CONSTRAINT_MESSAGES = {
     "uq_component_part_number": ("part_number", "A component with this part number already exists."),
+    "uq_location_name": ("name", "A location with this name already exists."),
+    "uq_sm_reverses": ("_form", "That entry has already been undone."),
+    "APP_USER.username": ("username", "That username is already taken."),
+    "chk_username_format": ("username", "Username format is not allowed by the database."),
+    "chk_price_pos": ("unit_price", "Price must be greater than zero."),
     "chk_reorder_nonneg": ("reorder_level", "Reorder level cannot be negative."),
     "chk_part_number_format": ("part_number", "Part number format is not allowed by the database."),
     "chk_category": ("category", "Category is not one of the allowed values."),
@@ -294,6 +303,6 @@ def db_error_message(err):
     """Translate a mysql.connector error into (field, plain message)."""
     msg = getattr(err, "msg", str(err))
     for name, (field, text) in CONSTRAINT_MESSAGES.items():
-        if f"'{name}'" in msg or f".{name}'" in msg or f"`{name}`" in msg:
+        if f"'{name}'".lower() in msg.lower() or f".{name}'" in msg or f"`{name}`" in msg:
             return field, text
     return None, "The database rejected this change. Please check the values and try again."
