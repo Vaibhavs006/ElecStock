@@ -78,6 +78,44 @@ def security_headers(resp):
 _last_save = {}  # what the previous form did, kept until the page it redirects to has shown it
 
 
+@app.before_request
+def start_sql_trace():
+    sqlview.stop()
+    if session.get("show_sql") and request.endpoint not in ("static", "login", "component_photo", "component_qr"):
+        sqlview.start()
+
+
+@app.after_request
+def keep_saved_sql(resp):
+    if sqlview.is_on():
+        log = sqlview.stop()
+        if request.method == "POST" and resp.status_code == 302 and request.endpoint != "sql_switch":
+            while len(_last_save) >= 100:
+                _last_save.pop(next(iter(_last_save)))
+            _last_save[session.get("csrf")] = log
+    return resp
+
+
+def sql_panel():
+    """Called at the very end of a page, when all its queries have run."""
+    if not session.get("show_sql"):
+        return None
+    saved = _last_save.pop(session.get("csrf"), None)
+    return {"saved": sqlview.explain(saved) if saved else None, "page": sqlview.explain(sqlview.entries())}
+
+
+app.jinja_env.globals["sql_panel"] = sql_panel
+# neighbours with the same value of `key` together, keeping the order they ran in
+app.jinja_env.filters["groupby_run"] = lambda rows, key: [(k, list(v)) for k, v in groupby(rows, lambda r: r.get(key, False))]
+
+
+@app.route("/show-sql", methods=["POST"])
+def sql_switch():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+    session["show_sql"] = not session.get("show_sql")
+    target = safe_next(request.form.get("next"))
+    return redirect(target + "#sql" if session["show_sql"] and "#" not in target else target)
 
 
 def safe_next(target):
