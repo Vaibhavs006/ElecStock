@@ -101,3 +101,54 @@
     basket.addEventListener("input", mark); box.addEventListener("click", () => setTimeout(mark)); mark();
   }
 
+  // ---- QR scanner: live camera where the browser allows it (https or this computer), otherwise a photo
+  const scan = $("#scan");
+  if (scan && addPart) {
+    const video = $("video", scan), cam = $("[data-cam]", scan), text = $("[data-scan-text]", scan), file = $("[data-scan-file]", scan);
+    let stream = null, timer = null, last = "", target = null;
+    const reader = () => window.jsQR ? Promise.resolve() : new Promise((ok, no) => {
+      const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"; s.onload = ok; s.onerror = no; document.head.append(s);
+    });
+    const read = (source, w, h) => {
+      const k = Math.min(1, 1000 / Math.max(w, h)), c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(source, 0, 0, c.width, c.height);
+      return window.jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data;
+    };
+    const found = code => {
+      let id = null;
+      try { const u = new URL(code); if (u.pathname.endsWith("/movements")) id = u.searchParams.get("component_id"); } catch { /* not a link */ }
+      const hit = id && /^\d+$/.test(id) && addPart(id);
+      if (hit) target = hit.line;
+      text.textContent = hit ? `${hit.isNew ? "Added" : "Already on your list:"} ${hit.name}. Scan another, or press Done.` : "That isn't an ElecStock label.";
+    };
+    const stop = () => { clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; cam.hidden = true; };
+    const loop = () => {
+      if (!stream) return;
+      const code = video.videoWidth && read(video, video.videoWidth, video.videoHeight);
+      if (code && code !== last) { last = code; found(code); }
+      timer = setTimeout(loop, 200);
+    };
+    scan.addEventListener("shown.bs.modal", async () => {
+      last = ""; target = null;
+      try { await reader(); } catch { text.textContent = "The scanner needs an internet connection the first time. Choose the part from the list instead."; return; }
+      if (!navigator.mediaDevices?.getUserMedia) { text.textContent = "Live scanning needs a secure (https) address. Take a photo of the code instead."; return; }
+      text.textContent = "Starting the camera…";
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        if (!scan.classList.contains("show")) { s.getTracks().forEach(t => t.stop()); return; }  // closed while waiting
+        stream = s; video.srcObject = s; await video.play();
+        cam.hidden = false; text.textContent = "Point the camera at a label."; loop();
+      } catch { stop(); text.textContent = "The camera isn't available. Take a photo of the code instead."; }
+    });
+    scan.addEventListener("hidden.bs.modal", () => { stop(); if (target) $("input", target).focus(); });
+    file.addEventListener("change", async () => {
+      if (!file.files[0]) return;
+      text.textContent = "Reading the photo…";
+      try {
+        await reader(); const img = await createImageBitmap(file.files[0]); const code = read(img, img.width, img.height);
+        code ? found(code) : text.textContent = "No code found in that photo. Get closer and try again.";
+      } catch { text.textContent = "That photo couldn't be read. Try again."; }
+      file.value = "";
+    });
+  }
+
