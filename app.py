@@ -394,6 +394,56 @@ def projects():
     return render_template("projects.html", projects=rows, errors=errors, form=form, today=date.today())
 
 
+@app.route("/projects/<int:project_id>", methods=["GET", "POST"])
+@login_required
+def project_detail(project_id):
+    p = query("SELECT * FROM PROJECT WHERE project_id=%s", (project_id,), one=True) or abort(404)
+    comps = query("SELECT component_id, part_number FROM COMPONENT ORDER BY part_number")
+    errors, form, action = {}, {}, request.form.get("action")
+    here = redirect(url_for("project_detail", project_id=project_id))
+    if request.method == "POST":
+        if action != "order" and session["role"] != "ADMIN":
+            abort(403)
+        if action == "edit":
+            form, errors = validate_project(request.form)
+            if not errors:
+                execute("UPDATE PROJECT SET name=%s, team=%s, deadline_date=%s WHERE project_id=%s",
+                        (form["name"], form["team"] or None, form["deadline_date"], project_id), user_id=uid())
+                flash("Changes saved", "success")
+                return here
+        elif action == "add_part":
+            form, errors = validate_project_part(request.form, {c["component_id"] for c in comps})
+            if not errors:
+                execute("INSERT INTO PROJECT_PART(project_id,component_id,quantity) VALUES (%s,%s,%s) "
+                        "ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)",
+                        (project_id, form["component_id"], form["quantity"]), user_id=uid())
+                return here
+        elif action == "remove_part":
+            execute("DELETE FROM PROJECT_PART WHERE project_id=%s AND component_id=%s",
+                    (project_id, request.form.get("component_id", type=int)), user_id=uid())
+            return here
+        elif action == "order":
+            new = transaction(lambda cur: _order_missing(cur, project_id), user_id=uid())
+            if new:
+                flash("Created order " + " and ".join(f"#{n}" for n in new), "success")
+                return redirect(url_for("po_detail", po_id=new[0]) if len(new) == 1 else url_for("pos"))
+            flash("Nothing left to order for this project.", "success")
+            return here
+        else:
+            abort(400, "Unknown action")
+        flash_errors(errors)
+    parts = project_parts(project_id)
+    taken = query("SELECT d.component_id, c.part_number, c.name, c.category, SUM(d.qty) q, SUM(d.qty) * MAX(pr.unit_price) AS cost "
+                  "FROM v_demand d JOIN COMPONENT c USING(component_id) LEFT JOIN v_component_price pr USING(component_id) "
+                  "WHERE d.project_id=%s GROUP BY d.component_id, c.part_number, c.name, c.category ORDER BY cost DESC", (project_id,))
+    ready = [r for r in parts if r["left"] and r["on_hand"]]
+    return render_template("project_detail.html", p=p, parts=parts, taken=taken, components=comps, errors=errors, form=form,
+                           action=action, today=date.today(), cost=sum(t["cost"] or 0 for t in taken),
+                           to_come=sum(r["left"] * (r["unit_price"] or 0) for r in parts),
+                           take_url=url_for("movements", project_id=project_id, component_id=[r["component_id"] for r in ready],
+                                            qty=[min(r["left"], r["on_hand"]) for r in ready]) if ready else None)
+
+
 # ---------------------------------------------------------------- stock movements
 @app.route("/movements", methods=["GET", "POST"])
 @login_required
