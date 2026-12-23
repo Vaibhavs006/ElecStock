@@ -278,6 +278,14 @@ BEGIN
             CONCAT('UPDATE ',NEW.name,' deadline ',OLD.deadline_date,'->',NEW.deadline_date), @app_user_id);
 END$$
 
+CREATE TRIGGER trg_user_after_insert
+AFTER INSERT ON APP_USER
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('APP_USER', NEW.user_id, CONCAT('INSERT ',NEW.username,' role=',NEW.role), @app_user_id);
+END$$
+
 -- login lockout / unlock events (password_hash is never written to the log)
 CREATE TRIGGER trg_user_after_update
 AFTER UPDATE ON APP_USER
