@@ -78,7 +78,22 @@ def validate_supplier(f):
     return {"name": name, "phone": phone, "email": email}, e
 
 
-def validate_movement(f, component_ids, project_ids, today=None):
+def validate_price(f, supplier_ids):
+    e = {}
+    sid = _int(f.get("supplier_id"))
+    try:
+        price = Decimal(str(f.get("unit_price", "")).strip())
+    except InvalidOperation:
+        price = None
+    if sid not in supplier_ids:
+        e["supplier_id"] = "Choose a supplier from the list."
+    if price is None or not price.is_finite() or not Decimal("0.01") <= price <= Decimal("9999999.99"):
+        e["unit_price"] = "Price must be a number from 0.01 to 9999999.99."
+    elif price != price.quantize(Decimal("0.01")):
+        e["unit_price"] = "Price can have at most 2 decimal places."
+    return {"supplier_id": sid, "unit_price": price}, e
+
+
     today = today or date.today()
     e = {}
     cid, pid = _int(f.get("component_id")), f.get("project_id") or None
