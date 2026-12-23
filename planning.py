@@ -21,3 +21,39 @@ def ranked_offers():
     return offers
 
 
+def on_order():
+    """{component: units in open orders}"""
+    return {r["component_id"]: int(r["q"]) for r in query(
+        "SELECT i.component_id, SUM(i.quantity) q FROM PO_ITEM i JOIN PURCHASE_ORDER po USING(po_id) "
+        "WHERE po.status='OPEN' GROUP BY i.component_id")}
+
+
+def project_parts(project_id):
+    """The project's parts list: needed, already taken, still to take, and what has to be bought."""
+    offers, coming = ranked_offers(), on_order()
+    rows = query("SELECT pp.quantity AS need, s.*, pr.unit_price, "
+                 "(SELECT COALESCE(SUM(d.qty),0) FROM v_demand d WHERE d.project_id=pp.project_id "
+                 " AND d.component_id=pp.component_id) AS taken "
+                 "FROM PROJECT_PART pp JOIN v_current_stock s USING(component_id) "
+                 "LEFT JOIN v_component_price pr USING(component_id) WHERE pp.project_id=%s ORDER BY s.part_number", (project_id,))
+    for r in rows:
+        r["taken"], r["on_hand"] = int(r["taken"]), int(r["on_hand"])
+        r["left"] = max(r["need"] - r["taken"], 0)
+        r["coming"] = coming.get(r["component_id"], 0)
+        r["short"] = max(r["left"] - r["on_hand"] - r["coming"], 0)
+        r["supplier"] = next(iter(offers.get(r["component_id"], [])), None)
+    return rows
+
+
+def project_needs(today):
+    """{component: (units still to take, project names)} for projects whose deadline has not passed."""
+    needs = {}
+    for r in query("SELECT pp.component_id, p.name, pp.quantity - COALESCE((SELECT SUM(d.qty) FROM v_demand d WHERE "
+                   "d.project_id=pp.project_id AND d.component_id=pp.component_id),0) AS q "
+                   "FROM PROJECT_PART pp JOIN PROJECT p USING(project_id) WHERE p.deadline_date >= %s", (today,)):
+        if r["q"] > 0:
+            total, names = needs.get(r["component_id"], (0, []))
+            needs[r["component_id"]] = (total + int(r["q"]), names + [r["name"]])
+    return needs
+
+
