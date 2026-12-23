@@ -48,3 +48,20 @@
     if (start && chips.some(c => c.dataset.chip === start)) pick(start);
   });
 
+  // ---- take out / put in: show what is there, warn before asking for too much
+  $$("form[data-stock]").forEach(form => {
+    const stock = data(form.dataset.stock), out = $("[data-avail]", form);
+    const val = n => (form.querySelector(`[name=${n}]:checked`) || form.elements[n])?.value;
+    const update = () => {
+      const from = form.dataset.from, place = form.elements[from], type = val("type") || "OUT";
+      const have = stock[val("component_id")]?.[place.value] || 0, qty = Number(val("qty")) || 0;
+      const where = place.selectedOptions[0].text, short = type === "OUT" && qty > have;
+      out.classList.toggle("bad", short);
+      out.textContent = short ? `Only ${have.toLocaleString()} at ${where}. This would be rejected.`
+        : qty ? (type === "OUT" ? `${where} will have ${(have - qty).toLocaleString()} left after this.`
+          : `${where} will have ${(have + qty).toLocaleString()} after this.`)
+        : `${have.toLocaleString()} available at ${where}.`;
+    };
+    form.addEventListener("input", update); update();
+  });
+
