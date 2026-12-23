@@ -771,9 +771,10 @@ def po_detail(po_id):
     po = query("SELECT po.*, s.name supplier FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) "
                "WHERE po_id=%s", (po_id,), one=True) or abort(404)
     comps = query("SELECT component_id, part_number FROM COMPONENT ORDER BY part_number")
-    items = query("SELECT i.*, c.part_number, c.name, cs.unit_price FROM PO_ITEM i JOIN COMPONENT c USING(component_id) "
+    items = query("SELECT i.*, c.part_number, c.name, c.category, cs.unit_price FROM PO_ITEM i JOIN COMPONENT c USING(component_id) "
                   "LEFT JOIN COMPONENT_SUPPLIER cs ON cs.component_id=i.component_id AND cs.supplier_id=%s "
                   "WHERE po_id=%s", (po["supplier_id"], po_id))
+    locs = locations()
     errors, form = {}, {}
     if request.method == "POST":
         action = request.form.get("action")
@@ -783,29 +784,29 @@ def po_detail(po_id):
             form, errors = validate_po_item(request.form, {c["component_id"] for c in comps})
             if not errors:
                 try:
-                    execute("INSERT INTO PO_ITEM(po_id,component_id,quantity) VALUES (%s,%s,%s) "
-                            "ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)",
-                            (po_id, form["component_id"], form["quantity"]), user_id=uid())
+                    transaction(lambda cur: _add_po_item(cur, po_id, form), user_id=uid())
                     return redirect(url_for("po_detail", po_id=po_id))
                 except mysql.connector.Error as e:
                     field, msg = db_error_message(e)
                     errors[field or "_form"] = msg
         elif action == "deliver":
-            form, errors = validate_delivery(request.form, po["order_date"], len(items))
+            form, errors = validate_delivery(request.form, po["order_date"], len(items),
+                                             {x["location_id"] for x in locs})
             if not errors:
                 d = form["delivered_date"]
-                execute("UPDATE PURCHASE_ORDER SET delivered_date=%s, status='DELIVERED' WHERE po_id=%s",
-                        (d, po_id), user_id=uid())
-                for it in items:  # receiving a PO books the IN movements
-                    execute("INSERT INTO STOCK_MOVEMENT(component_id,po_id,type,qty,moved_on,recorded_by) "
-                            "VALUES (%s,%s,'IN',%s,%s,%s)", (it["component_id"], po_id, it["quantity"], d, uid()),
-                            user_id=uid())
-                flash("PO marked delivered and stock received", "success")
+                transaction(lambda cur: _deliver_po(cur, po_id, form["delivered_date"], form["location_id"]), user_id=uid())
+                flash("Delivered. The parts are now in stock.", "success")
                 return redirect(url_for("po_detail", po_id=po_id))
+        elif action == "cancel":
+            # "AND status='OPEN'" so an order delivered a moment ago cannot be cancelled
+            transaction(lambda cur: cur.execute("UPDATE PURCHASE_ORDER SET status='CANCELLED' WHERE po_id=%s "
+                                                "AND status='OPEN'", (po_id,)), user_id=uid())
+            flash(f"Order #{po_id} cancelled", "success")
+            return redirect(url_for("pos"))
         else:
             abort(400, "Unknown action")
-        flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
-    return render_template("po_detail.html", po=po, items=items, today=date.today(), components=comps,
+        flash_errors(errors)
+    return render_template("po_detail.html", po=po, items=items, today=date.today(), components=comps, locations=locs,
                            errors=errors, form=form)
 
 

@@ -1,31 +1,24 @@
-{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}PO #{{ po.po_id }}{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Order #{{ po.po_id }}{% endblock %}
+{% block heading %}Order #{{ po.po_id }} <span class="align-middle fs-6">{{ ui.order(po, today) }}</span>{% endblock %}
+{% block sub %}<p>{{ po.supplier }}. Ordered {{ po.order_date|nice }}, expected {{ po.promised_date|nice }}{% if po.delivered_date %}, arrived {{ po.delivered_date|nice }}{% endif %}.</p>{% endblock %}
+{% block actions %}{% if po.status == 'OPEN' %}<form method="post">{{ csrf() }}<input type="hidden" name="action" value="cancel"><button class="btn btn-danger-quiet">Cancel order</button></form>{% endif %}{% endblock %}
 {% block content %}
-<div class="card p-3 mb-3">
-  <h5>PO #{{ po.po_id }} · {{ po.supplier }} <span class="badge {{ 'bg-warning text-dark' if po.status=='OPEN' else 'bg-secondary' }}">{{ po.status }}</span></h5>
-  <div class="text-muted">Ordered {{ po.order_date }} · promised {{ po.promised_date }} · delivered {{ po.delivered_date or '—' }}</div>
-</div>
 <div class="row g-3">
-<div class="col-lg-7"><div class="card p-3"><h6>Items</h6>
-<table class="table table-sm"><thead><tr><th>Part</th><th>Name</th><th class="text-end">Qty</th><th class="text-end">Unit price</th></tr></thead><tbody>
-{% for i in items %}<tr><td>{{ i.part_number }}</td><td>{{ i.name }}</td><td class="text-end">{{ i.quantity }}</td><td class="text-end">{{ i.unit_price or '—' }}</td></tr>{% else %}<tr><td colspan="4" class="text-muted">No items yet</td></tr>{% endfor %}
-</tbody></table></div></div>
-{% if po.status == 'OPEN' %}
-<div class="col-lg-5">
-  <div class="card p-3 mb-3"><h6>Add item</h6>
-  <form method="post" novalidate>{{ csrf() }}<input type="hidden" name="action" value="add_item">
-    <select class="form-select{{ inv(errors,'component_id') }}" name="component_id" required>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if form.component_id == c.component_id }}>{{ c.part_number }}</option>{% endfor %}</select>
-    {{ err(errors,'component_id') }}
-    <input class="form-control mt-2{{ inv(errors,'quantity') }}" type="number" name="quantity" min="1" max="100000" step="1" placeholder="Quantity" value="{{ request.form.quantity if errors.get('quantity') else '' }}" required>
-    {{ err(errors,'quantity') }}
-    <div class="mb-2"></div>
-    <button class="btn btn-outline-primary">Add item</button></form></div>
-  <div class="card p-3"><h6>Mark delivered</h6>
-  <form method="post" novalidate>{{ csrf() }}<input type="hidden" name="action" value="deliver">
-    <input class="form-control{{ inv(errors,'delivered_date') }}" type="date" name="delivered_date" min="{{ po.order_date }}" max="{{ today }}" value="{{ today }}" required>
-    {{ err(errors,'delivered_date') }}
-    <div class="mb-2"></div>
-    <button class="btn btn-success" >Mark delivered &amp; receive stock</button></form></div>
-</div>
-{% endif %}
+<div class="{{ 'col-lg-8' if po.status == 'OPEN' else 'col-xl-9' }}"><div class="panel"><div class="cap"><h2>Parts</h2></div>
+<table class="table"><thead><tr><th>Part</th><th class="num">Quantity</th><th class="num d-none d-sm-table-cell">Price each</th><th class="num">Cost</th></tr></thead><tbody>
+{% set ns = namespace(total=0, missing=False) %}{% for i in items %}<tr><td>{{ ui.part(i.component_id, i.part_number, i.name, i.category) }}</td><td class="num">{{ i.quantity|n }}</td><td class="num d-none d-sm-table-cell">{{ '₹%s'|format(i.unit_price) if i.unit_price else 'No price' }}</td><td class="num">{% if i.unit_price %}{% set ns.total = ns.total + i.unit_price * i.quantity %}₹{{ '{:,.2f}'.format(i.unit_price * i.quantity) }}{% else %}{% set ns.missing = True %}–{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No parts yet. Add the first one.</td></tr>{% endfor %}
+{% if items %}<tr class="sum"><td colspan="2">Total{{ ' of priced parts' if ns.missing }}</td><td class="d-none d-sm-table-cell"></td><td class="num">₹{{ '{:,.2f}'.format(ns.total) }}</td></tr>{% endif %}</tbody></table>
+{% if items %}<p class="muted small mt-3 mb-0">Based on this supplier's current prices.</p>{% endif %}</div></div>
+{% if po.status == 'OPEN' %}<div class="col-lg-4">
+  <div class="panel"><div class="cap"><h2>Add a part</h2></div><form method="post" novalidate>{{ csrf() }}<input type="hidden" name="action" value="add_item">
+    {% call ui.field(errors,'component_id','Part') %}<select class="form-select mono{{ inv(errors,'component_id') }}" id="f-component_id" name="component_id" required>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if form.component_id == c.component_id }}>{{ c.part_number }}</option>{% endfor %}</select>{% endcall %}
+    {% call ui.field(errors,'quantity','Quantity') %}<input class="form-control{{ inv(errors,'quantity') }}" id="f-quantity" type="number" inputmode="numeric" name="quantity" min="1" max="100000" step="1" value="{{ request.form.quantity if errors.get('quantity') else '' }}" required>{% endcall %}
+    <button class="btn btn-quiet w-100">Add to order</button></form></div>
+  <div class="panel"><div class="cap"><h2>Has it arrived?</h2></div><form method="post" novalidate>{{ csrf() }}<input type="hidden" name="action" value="deliver">
+    {% call ui.field(errors,'delivered_date','Arrived on') %}<input class="form-control{{ inv(errors,'delivered_date') }}" id="f-delivered_date" type="date" name="delivered_date" min="{{ po.order_date }}" max="{{ today }}" value="{{ today }}" required>{% endcall %}
+    {% call ui.field(errors,'location_id','Store in') %}<select class="form-select{{ inv(errors,'location_id') }}" id="f-location_id" name="location_id" required>{% for l in locations %}<option value="{{ l.location_id }}">{{ l.name }}</option>{% endfor %}</select>{% endcall %}
+    <button class="btn btn-primary w-100">Mark delivered</button><p class="muted small mt-2 mb-0">Adds everything in this order to stock.</p></form></div>
+</div>{% endif %}
 </div>
 {% endblock %}
