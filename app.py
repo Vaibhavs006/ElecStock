@@ -272,14 +272,22 @@ def too_large(_):
 @app.route("/")
 @login_required
 def dashboard():
-    stock = query("SELECT * FROM v_current_stock ORDER BY category, part_number")
-    low = sum(1 for s in stock if s["on_hand"] <= s["reorder_level"])
-    sel = request.args.get("component_id", type=int) or (stock[0]["component_id"] if stock else None)
-    usage = query(
-        "SELECT DATE_FORMAT(moved_on,'%Y-%m') m, SUM(qty) q FROM STOCK_MOVEMENT "
-        "WHERE component_id=%s AND type='OUT' AND status='OK' GROUP BY m ORDER BY m", (sel,))
-    return render_template("dashboard.html", stock=stock, low=low, sel=sel,
-                           labels=[r["m"] for r in usage], values=[int(r["q"]) for r in usage])
+    stock = query("SELECT * FROM v_current_stock ORDER BY part_number")
+    low = [s for s in stock if s["on_hand"] <= s["reorder_level"]]
+    first = (low or stock)[0]["component_id"] if stock else None
+    sel = request.args.get("component_id", type=int) or first
+    today = date.today()
+    return render_template(
+        "dashboard.html", stock=stock, n_parts=len(stock), n_locations=len(locations()), low=len(low), sel=sel, today=today,
+        orders=query("SELECT COUNT(*) n, COALESCE(SUM(promised_date < %s),0) late FROM PURCHASE_ORDER WHERE status='OPEN'",
+                     (today,), one=True),
+        deadline=query("SELECT name, deadline_date FROM PROJECT WHERE deadline_date >= %s ORDER BY deadline_date LIMIT 1",
+                       (today,), one=True),
+        recent=movement_rows(limit=8),
+        usage=monthly_use(sel),
+        greeting="Good morning" if datetime.now().hour < 12 else "Good afternoon" if datetime.now().hour < 17 else "Good evening")
+
+
 
 
 # ---------------------------------------------------------------- admin: components & suppliers

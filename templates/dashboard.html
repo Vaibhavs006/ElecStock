@@ -1,42 +1,32 @@
-{% extends "base.html" %}{% block title %}Dashboard{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Overview{% endblock %}
+{% block heading %}{{ greeting }}, {{ session.username }}{% endblock %}
+{% block sub %}<p>{% if low %}{{ low }} part{{ 's are' if low != 1 else ' is' }} running low{% if orders.late %}, and {{ orders.late }} order{{ 's are' if orders.late != 1 else ' is' }} late{% endif %}.{% elif orders.late %}{{ orders.late }} order{{ 's are' if orders.late != 1 else ' is' }} late.{% else %}Everything is stocked and on time.{% endif %}</p>{% endblock %}
 {% block content %}
-<div class="row g-3 mb-3">
-  <div class="col-md-3"><div class="card p-3"><div class="text-muted small">Components</div><div class="stat">{{ stock|length }}</div></div></div>
-  <div class="col-md-3"><div class="card p-3"><div class="text-muted small">At / below reorder level</div><div class="stat text-danger">{{ low }}</div></div></div>
+{% set alerts = current_alerts() %}
+<div class="tiles">
+  <a class="tile" href="{{ url_for('inventory') }}">{{ ui.ico('box') }}<span>Parts tracked</span><strong>{{ n_parts }}</strong><small>{{ n_locations }} location{{ 's' if n_locations != 1 }}</small></a>
+  <a class="tile {{ 'warn' if low }}" href="{{ url_for('inventory', show='low') }}">{{ ui.ico('bell') }}<span>Running low</span><strong>{{ low }}</strong><small>at or below reorder level</small></a>
+  <a class="tile" href="{{ url_for('pos', show='open') }}">{{ ui.ico('list') }}<span>Open orders</span><strong>{{ orders.n }}</strong><small>{{ orders.late or 'none' }} late</small></a>
+  <a class="tile" href="{{ url_for('projects') }}">{{ ui.ico('flag') }}<span>Next deadline</span><strong>{{ (deadline.deadline_date - today).days ~ ' days' if deadline else 'None' }}</strong><small>{{ deadline.name if deadline else 'no upcoming projects' }}</small></a>
 </div>
+<div class="panel cabinet-panel" data-list><div class="cap"><h2>The cabinet</h2>{{ ui.chips(stock) }}</div>
+  <div class="cabinet">{% for x in stock %}{{ ui.drawer(x) }}{% endfor %}{% for _ in range(9) %}<span class="ghost"></span>{% endfor %}</div><div class="empty" data-none hidden>No drawers match.</div>
+  <p class="legend"><span class="k ok"></span>In stock<span class="k low"></span>Running low<span class="k line"></span>Reorder level</p></div>
 <div class="row g-3">
-  <div class="col-lg-7"><div class="card p-3">
-    <h5>Current stock <small class="text-muted">(v_current_stock)</small></h5>
-    <table class="table table-sm table-hover mb-0">
-      <thead><tr><th>Part #</th><th>Name</th><th>Category</th><th class="text-end">On hand</th><th class="text-end">Reorder at</th><th></th></tr></thead>
-      <tbody>
-      {% for s in stock %}
-        <tr class="{{ 'table-low' if s.on_hand <= s.reorder_level }}">
-          <td><a href="{{ url_for('component_detail', component_id=s.component_id) }}">{{ s.part_number }}</a></td>
-          <td>{{ s.name }}</td><td>{{ s.category }}</td>
-          <td class="text-end fw-semibold">{{ s.on_hand }}</td><td class="text-end">{{ s.reorder_level }}</td>
-          <td>{% if s.on_hand <= s.reorder_level %}<span class="badge bg-danger">LOW</span>{% endif %}
-              <a class="small ms-1" href="?component_id={{ s.component_id }}">chart</a></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div></div>
-  <div class="col-lg-5"><div class="card p-3">
-    <form class="d-flex mb-2 align-items-center gap-2">
-      <h5 class="mb-0 me-auto">Monthly usage (OUT)</h5>
-      <select class="form-select form-select-sm w-auto" name="component_id" onchange="this.form.submit()">
-        {% for s in stock %}<option value="{{ s.component_id }}" {{ 'selected' if s.component_id == sel }}>{{ s.part_number }}</option>{% endfor %}
-      </select>
-    </form>
-    <canvas id="usage" height="220"></canvas>
-  </div></div>
+<div class="col-xl-7">
+  <div class="panel" id="alerts"><div class="cap"><h2>Needs attention</h2>{% if low %}<a class="btn btn-sm btn-primary" href="{{ url_for('reorder') }}">See what to order</a>{% endif %}</div>
+    {% for a in alerts %}<a class="todo py-1" href="{{ url_for(a.endpoint, **a.args) }}"><span class="tag {{ {'danger':'red','warning':'amber'}.get(a.level,'blue') }}">{{ a.kind }}</span><span class="what">{{ a.text }}</span><span class="go">{{ ui.ico('next') }}</span></a>
+    {% else %}<div class="empty">All good. Nothing is late or running low.</div>{% endfor %}
+  </div>
+  <div class="panel"><div class="cap"><h2>Used per month</h2>
+    <form><input type="hidden" name="usage" value="1"><select class="form-select form-select-sm mono" name="component_id" aria-label="Part" data-autosubmit>{% for s in stock %}<option value="{{ s.component_id }}" {{ 'selected' if s.component_id == sel }}>{{ s.part_number }}</option>{% endfor %}</select></form></div>
+    {% if usage['values'] %}<div class="chart"><canvas id="usage" role="img" aria-label="Units taken out per month"></canvas></div>{% else %}<div class="empty">This part hasn't been used yet.</div>{% endif %}
+  </div>
+</div>
+<div class="col-xl-5"><div class="panel"><div class="cap"><h2>Latest activity</h2><a href="{{ url_for('history') }}">See all</a></div>
+  <table class="table"><tbody>{% for m in recent %}<tr><td><a class="part" href="{{ url_for('component_detail', component_id=m.component_id) }}">{{ ui.pic(m.part_number, m.category) }}<span><b>{{ m.part_number }}</b><small>{{ m.username }}, {{ m.moved_on|nice }}</small></span></a></td><td class="num">{{ m.qty|n }}</td><td class="num">{{ ui.move(m) }}</td></tr>{% else %}<tr><td class="empty">Nothing recorded yet.</td></tr>{% endfor %}</tbody></table>
+</div></div>
 </div>
 {% endblock %}
-{% block scripts %}
-<script>
-new Chart(document.getElementById('usage'), {type:'bar',
-  data:{labels:{{ labels|tojson }}, datasets:[{label:'Qty issued', data:{{ values|tojson }}, backgroundColor:'#2a6fdb'}]},
-  options:{plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true}}}});
-</script>
-{% endblock %}
+{% block scripts %}<script type="application/json" id="usage-data">{{ usage|tojson }}</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{% endblock %}
