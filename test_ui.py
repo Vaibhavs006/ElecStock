@@ -444,12 +444,95 @@ def main():
               and page.locator("tbody tr:visible").count() == 0, f"{shown} {lines}")
         page.click("[data-view=list]")
 
+        # ---------------- show the SQL
+        page.goto(f"{BASE}/admin/users")
+        off = page.locator("#sql").count() == 0
+        with page.expect_navigation():
+            page.locator(".sqlbtn:visible").click()
+        page.click("button:has-text('New user')")
+        page.fill("input[name=username]", "sqltest")
+        page.fill("input[name=password]", "Secret12345")
+        page.fill("input[name=confirm]", "Secret12345")
+        with page.expect_navigation():
+            page.click("button:has-text('Add user')")
+        shown = page.locator("#sql").inner_text()
+        check("UI-46", "Show SQL", "Shows what saving did and the trigger it fired, but never a password or its hash",
+              off and "INSERT INTO APP_USER" in shown and "fired trg_user_after_insert" in shown and "COMMIT" in shown
+              and "hidden password hash" in shown and "scrypt:" not in page.content() and "Secret12345" not in page.content(), shown[:300])
+        page.goto(f"{BASE}/movements?component_id=12&qty=90000")
+        page.click("button:text-is('Record')")
+        page.wait_for_selector(".alert-danger")
+        tx = page.locator(".tx")
+        inside = tx.inner_text()
+        ideas = page.locator(".ideas b").all_inner_texts()
+        page.click(".sqljump")
+        for _ in range(30):  # the scroll is animated
+            top = page.evaluate("document.querySelector('#sql').getBoundingClientRect().top")
+            if top < 200:
+                break
+            page.wait_for_timeout(100)
+        check("UI-48", "Show SQL", "A rejected take-out appears as one transaction with its trigger explained; the button jumps to the panel",
+              tx.count() == 1 and "SAVEPOINT" in inside and "fired trg_stock_before_insert" in inside and inside.rstrip().endswith("COMMIT")
+              and {"Transaction", "Trigger", "Savepoint", "Parameterized"} <= set(ideas) and "marks the entry REJECTED" in page.locator("#sql").inner_text() and top < 200, f"{ideas} {top}")
+        page.goto(f"{BASE}/search?q=motor")
+        both = page.locator("#sql").inner_text()
+        page.goto(f"{BASE}/inventory")
+        view = "v_current_stock" in page.locator("#sql").inner_text() and "CREATE VIEW v_current_stock" in page.locator("#sql").text_content()
+        with page.expect_navigation():
+            page.locator(".sqlbtn:visible").click()
+        check("UI-47", "Show SQL", "Lists MongoDB and MySQL queries and the views behind them; the switch turns it off again",
+              "db.component_specs.find" in both and "LIKE %s" in both and view and page.locator("#sql").count() == 0)
+
+        # the quantity warning appears before anything is sent
+        page.goto(f"{BASE}/movements?component_id=1")
+        page.fill("input[name=qty]", "99999")
+        warn = page.locator("[data-avail]").inner_text()
+        page.click("label[for=type-IN]")
+        check("UI-36", "Front end", "Take-out form warns when there is not enough, and stops warning for Put in",
+              "would be rejected" in warn and "after this" in page.locator("[data-avail]").inner_text(), warn)
+
+        # ---------------- exports & QR
+        get = lambda u: ctx.request.get(f"{BASE}{u}")
+        csv = get(f"/export/movements.csv?from={today}&to={today}").text()
+        pdf = get("/export/stock.pdf")
+        check("UI-33", "Export", "CSV holds only the chosen dates; PDF is a real PDF; bad date gives HTTP 400",
+              csv.count("\n") > 3 and all(str(today) in x for x in csv.strip().splitlines()[1:])
+              and pdf.body().startswith(b"%PDF") and get("/export/stock.xls").status == 404
+              and get("/export/movements.csv?from=soon").status == 400, csv[:200])
+        svg = get("/components/12/qr.svg")
+        page.goto(f"{BASE}/logout")
+        page.goto(f"{BASE}/movements?component_id=12")  # what the QR code opens on a phone
+        page.fill("input[name=username]", "member")
+        page.fill("input[name=password]", "member123")
+        page.click("button:has-text('Log in')")
+        check("UI-34", "QR", "Scanning a label survives the login page and opens the form with the part chosen",
+              "<svg" in svg.text() and page.input_value("select[name=component_id]") == "12", page.url)
+        login(page, "admin", "admin123")
+
+        def add_user(name, pw, confirm):
+            page.goto(f"{BASE}/admin/users")
+            page.click("button:has-text('New user')")
+            page.fill("input[name=username]", name)
+            page.fill("input[name=password]", pw)
+            page.fill("input[name=confirm]", confirm)
+            with page.expect_navigation():
+                page.click("button:has-text('Add user')")
+            return " ".join(page.locator(".invalid-feedback").all_inner_texts())
+        weak = add_user("kiran", "short", "short")
+        mismatch = add_user("kiran", "kiran12345", "kiran99999")
+        taken = add_user("member", "kiran12345", "kiran12345")
+        add_user("kiran", "kiran12345", "kiran12345")
+        login(page, "kiran", "kiran12345")
+        check("UI-27", "Admin", "User: weak, mismatched and taken refused; new user created and can sign in",
+              "8–128" in weak and "do not match" in mismatch and "already taken" in taken
+              and page.locator(".navbar-text").inner_text().startswith("kiran"), f"{weak} | {mismatch} | {taken}")
 
         # ---------------- system: unlock + audit
         login(page, "admin", "admin123")
         page.goto(f"{BASE}/admin/users")
-        page.screenshot(path=f"{SHOTS}/G_users_locked.png")
-        page.locator("tr:has-text('riya') button:has-text('Unlock')").click()
+        shot(page, f"{SHOTS}/G_users_locked.png")
+        with page.expect_navigation():
+            page.locator("tr:has-text('riya') button:has-text('Unlock')").click()
         login(page, "riya", "riya123")
         check("ST-01", "System", "Admin unlocks the locked account; the user can then sign in",
               page.url.rstrip("/") == BASE, page.url)
@@ -457,9 +540,10 @@ def main():
         login(page, "admin", "admin123")
         page.goto(f"{BASE}/audit")
         txt = page.locator("table").inner_text()
-        page.screenshot(path=f"{SHOTS}/F_audit.png")
+        shot(page, f"{SHOTS}/F_audit.png")
         check("ST-02", "System", "Audit log shows the lock, the unlock (by admin) and the rejected issue (by member)",
-              "LOCKED riya" in txt and "UNLOCK riya" in txt and "status=REJECTED" in txt)
+              "riya was locked out" in txt and "riya can sign in again" in txt and "Rejected: tried to take out 500" in txt
+              and "Added user kiran as member" in txt and "from ₹199.50 to ₹210.75" in txt)
 
         browser.close()
 
