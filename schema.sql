@@ -59,6 +59,7 @@ CREATE TABLE PROJECT (
     deadline_date DATE NOT NULL
 );
 
+-- What a project needs (its parts list). M:N between PROJECT and COMPONENT.
 CREATE TABLE PROJECT_PART (
     project_id   INT NOT NULL,
     component_id INT NOT NULL,
@@ -207,7 +208,10 @@ GROUP BY s.supplier_id, s.name;
 -- ---------------------------------------------------------------------
 DELIMITER $$
 
--- 1. Integrity: an OUT larger than on-hand stock is stored as REJECTED
+-- 1. Integrity: an OUT larger than the stock AT ITS LOCATION is stored as REJECTED.
+--    The component row is locked first, so two movements of the same part
+--    run one after the other. The second one then counts the first (FOR SHARE
+--    reads the latest committed rows, not an old snapshot).
 CREATE TRIGGER trg_stock_before_insert
 BEFORE INSERT ON STOCK_MOVEMENT
 FOR EACH ROW
@@ -397,7 +401,14 @@ END$$
 
 -- ---------------------------------------------------------------------
 -- STORED PROCEDURE: 3-month moving average + deadline seasonality
--- Forecasts the month after the latest month with OK movements.
+--   * Forecasts the month after the latest month with movements.
+--   * Averages COMPLETE months only: the current month is still being used up,
+--     so counting it would make the forecast too low.
+--   * Transfers and undone issues are not demand (see v_demand).
+--   * A month is seasonal if a project deadline falls in it, or up to 14 days
+--     after it ends. (Usage drops once a deadline has passed.)
+--   * The seasonal factor is learned: the median of actual / moving average over
+--     past seasonal months, for all components. 1.30 until 2 such months exist.
 -- ---------------------------------------------------------------------
 CREATE PROCEDURE sp_forecast_component(IN p_component_id INT)
 BEGIN
