@@ -250,17 +250,22 @@ def logout():
 
 @app.errorhandler(403)
 def forbidden(_):
-    return render_template("error.html", msg="403 — this page is for ADMIN users only."), 403
+    return render_template("error.html", title="Admins only", msg="Your account can't open this page. Ask an admin if you need something changed here."), 403
 
 
 @app.errorhandler(400)
 def bad_request(e):
-    return render_template("error.html", msg=f"400 — {e.description}"), 400
+    return render_template("error.html", title="That didn't work", msg=e.description), 400
+
+
+@app.errorhandler(404)
+def not_found(_):
+    return render_template("error.html", title="Page not found", msg="It may have been removed, or the link is wrong."), 404
 
 
 @app.errorhandler(413)
 def too_large(_):
-    return render_template("error.html", msg="413 — the submitted form is too large."), 413
+    return render_template("error.html", title="Too large", msg="That was too large to save. Photos can be up to 10 MB."), 413
 
 
 # ---------------------------------------------------------------- dashboard
