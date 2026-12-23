@@ -1,19 +1,20 @@
-{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Login{% endblock %}
-{% block content %}
-<div class="row justify-content-center mt-5"><div class="col-md-4">
-  <div class="card p-4">
-    <h4 class="mb-1">ElecStock</h4><p class="text-muted small">Electrical component inventory &amp; forecasting</p>
-    <form method="post" novalidate>
-      {{ csrf() }}
-      <label class="form-label">Username {{ req() }}</label>
-      <input class="form-control{{ inv(errors,'username') }}" name="username" value="{{ form.username or '' }}" required maxlength="50" autocomplete="username" autofocus>
-      {{ err(errors,'username') }}
-      <label class="form-label mt-2">Password {{ req() }}</label>
-      <input class="form-control{{ inv(errors,'password') }}" name="password" type="password" required maxlength="128" autocomplete="current-password">
-      {{ err(errors,'password') }}
-      <button class="btn btn-primary w-100 mt-3">Log in</button>
-    </form>
-    <p class="small text-muted mt-3 mb-0">Five wrong passwords lock the account for 15 minutes.</p>
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Sign in{% endblock %}
+{% block gate %}
+<div class="gate">
+  <div class="gate-art">
+    <svg class="traces" viewBox="0 0 600 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="M600 90H430l-70 70v110l-60 60H0M600 150H470l-60 60v150l-70 70H200M600 400H520l-70 70M600 560H500"/><circle cx="360" cy="270" r="7"/><circle cx="410" cy="360" r="7"/><circle cx="200" cy="430" r="7"/><circle cx="450" cy="470" r="7"/><circle cx="500" cy="560" r="7"/></svg>
+    <div class="brand p-0">{{ ui.ico('logo') }}ElecStock</div>
+    <div><h1>Every part, accounted for.</h1><p>See what the lab has, take what you need, and order before the deadline rush.</p></div>
   </div>
-</div></div>
+  <div class="gate-form"><div class="in">
+    <h2 class="fs-4 mb-4">Sign in</h2>
+    {% for cat, msg in get_flashed_messages(with_categories=true) %}<div class="alert alert-{{ cat }}" role="alert">{{ msg }}</div>{% endfor %}
+    <form method="post" novalidate>{{ csrf() }}
+      {% call ui.field(errors,'username','Username') %}<input class="form-control{{ inv(errors,'username') }}" id="f-username" name="username" value="{{ form.username or '' }}" required maxlength="50" autocomplete="username" autocapitalize="none" autofocus>{% endcall %}
+      {% call ui.field(errors,'password','Password') %}<input class="form-control{{ inv(errors,'password') }}" id="f-password" name="password" type="password" required maxlength="128" autocomplete="current-password">{% endcall %}
+      <button class="btn btn-primary w-100 mt-1">Log in</button>
+    </form>
+    <p class="muted small mt-3 mb-0">Forgot your password? Ask an admin. Five wrong tries lock the account for 15 minutes.</p>
+  </div></div>
+</div>
 {% endblock %}
