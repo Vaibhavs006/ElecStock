@@ -57,3 +57,11 @@ def project_needs(today):
     return needs
 
 
+def runs_out(on_hand, monthly_use, today):
+    """The day stock reaches zero at the forecast rate. None = no use expected; False = more than a year away."""
+    if not monthly_use:
+        return None
+    days = int(float(on_hand) / (monthly_use / 30.4))
+    return today + timedelta(days=days) if days <= 365 else False
+
+
