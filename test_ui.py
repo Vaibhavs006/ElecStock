@@ -399,6 +399,51 @@ def main():
               ("5", "10") in filled and "Done" in page.locator("tr:has-text('CAP-100N-0805')").first.inner_text()
               and page.locator(".tile strong").nth(1).inner_text() != "₹0.00", str(filled))
 
+        # ---------------- photos
+        page.goto(f"{BASE}/components/3")
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        with page.expect_navigation():
+            page.set_input_files("input[name=photo]", {"name": "x.png", "mimeType": "image/png", "buffer": b"<script>alert(1)</script>"})
+        fake = "isn't a photo" in flash(page)
+        with page.expect_navigation():
+            page.set_input_files("input[name=photo]", {"name": "x.png", "mimeType": "image/png", "buffer": png})
+        src = page.locator(".photo-big").get_attribute("src")
+        img = ctx.request.get(f"{BASE}{src}")
+        with page.expect_navigation():
+            page.click("button:has-text('Remove')")
+        check("UI-43", "Photos", "A disguised script is refused; a real picture is stored as a JPEG and can be removed",
+              fake and img.headers["content-type"] == "image/jpeg" and img.body()[:2] == b"\xff\xd8" and page.locator(".photo-big").count() == 0)
+
+        # ---------------- scanner: a photo of a label, as on a phone without https
+        page.goto(f"{BASE}/labels")
+        label = page.locator(".qr-label:has-text('IC-ESP32-WROOM') img").screenshot()
+        page.goto(f"{BASE}/movements")
+        page.click("button:has-text('Scan a label')")
+        page.wait_for_selector("[data-scan-text]:not(:has-text('Starting'))")
+        page.set_input_files("[data-scan-file]", {"name": "l.png", "mimeType": "image/png", "buffer": label})
+        page.wait_for_selector("[data-scan-text]:has-text('Added')")
+        page.click("#scan button:has-text('Done')")
+        check("UI-44", "Scanner", "A photo of a label adds that part to the list",
+              page.locator("[data-line] select").first.input_value() == "12")
+
+        # ---------------- the cabinet
+        page.goto(f"{BASE}/movements")
+        page.fill("[data-search]", "resistor")
+        shown = page.locator(".drawer:visible").count()
+        page.click(".drawer:has-text('RES-1K-0603')")
+        page.keyboard.type("7")
+        page.fill("[data-search]", "")
+        page.click(".drawer:has-text('CAP-100N-0805')")
+        page.click(".drawer:has-text('RES-1K-0603')")  # again: must not add a second line
+        lines = [(x.locator("select").input_value(), x.locator("input").input_value()) for x in page.locator("[data-line]").all()]
+        page.goto(f"{BASE}/inventory")
+        page.click("[data-view=cabinet]")
+        page.reload()
+        check("UI-45", "Cabinet", "Tapping drawers fills the list without duplicates; the cabinet view is remembered",
+              shown == 4 and lines == [("3", "7"), ("5", "")] and page.locator(".drawer:visible").count() > 10
+              and page.locator("tbody tr:visible").count() == 0, f"{shown} {lines}")
+        page.click("[data-view=list]")
+
 
         # ---------------- system: unlock + audit
         login(page, "admin", "admin123")
