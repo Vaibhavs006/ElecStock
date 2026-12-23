@@ -120,7 +120,7 @@ def sql_switch():
 
 def safe_next(target):
     """Only allow redirects to a local path (blocks open redirects such as //evil.com)."""
-    return target if target and target.startswith("/") and not target.startswith("//") else url_for("dashboard")
+    return target if target and target.startswith("/") and target[1:2] not in ("/", "\\") else url_for("dashboard")
 
 
 # ---------------------------------------------------------------- auth
@@ -128,7 +128,7 @@ def login_required(view):
     @wraps(view)
     def wrapped(*a, **kw):
         if "user_id" not in session:
-            return redirect(url_for("login", next=request.path))
+            return redirect(url_for("login", next=request.full_path.rstrip("?")))
         return view(*a, **kw)
     return wrapped
 
