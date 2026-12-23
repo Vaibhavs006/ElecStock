@@ -824,13 +824,13 @@ def forecast():
     if request.method == "POST":  # recompute the stored-procedure forecasts
         for c in comps:
             call_proc("sp_forecast_component", (c["component_id"],), user_id=uid())
-        flash("sp_forecast_component executed for all components", "success")
+        flash("Forecast saved for every part", "success")
         return redirect(url_for("forecast", component_id=request.form.get("component_id", type=int)))
-    deadlines = [r["deadline_date"] for r in query("SELECT deadline_date FROM PROJECT")]
+    fc = forecast_all()
     sp = {r["component_id"]: r for r in query("SELECT f.* FROM FORECAST f JOIN "
           "(SELECT component_id, MAX(forecast_month) fm FROM FORECAST GROUP BY component_id) x "
           "ON x.component_id=f.component_id AND x.fm=f.forecast_month")}
-    table = [dict(c, fc=forecast_component(c["component_id"], deadlines), sp=sp.get(c["component_id"])) for c in comps]
+    table = [dict(c, fc=fc[c["component_id"]], sp=sp.get(c["component_id"])) for c in comps]
     sel = request.args.get("component_id", type=int)
     chosen = next((t for t in table if t["component_id"] == sel), table[0])
     return render_template("forecast.html", table=table, chosen=chosen, sel=chosen["component_id"])
