@@ -65,3 +65,39 @@
     form.addEventListener("input", update); update();
   });
 
+  // ---- several parts in one form, with a stock note under each
+  const basket = $("form[data-basket]");
+  let addPart = null;
+  if (basket) {
+    const stock = data(basket.dataset.basket), box = $("[data-lines]", basket), tpl = $("#line-template"), place = basket.elements.location_id;
+    const refresh = () => {
+      const out = $("[name=type]:checked", basket).value === "OUT", where = place.selectedOptions[0].text, wanted = {};
+      $$("[data-line]", box).forEach(line => {
+        const id = $("select", line).value, qty = Number($("input", line).value) || 0, note = $("[data-avail]", line);
+        const have = (stock[id]?.[place.value] || 0) - (out ? wanted[id] || 0 : 0);
+        wanted[id] = (wanted[id] || 0) + qty;
+        const short = Boolean(id) && out && qty > have;
+        note.classList.toggle("bad", short);
+        note.textContent = !id ? "" : short ? `${have > 0 ? "Only " + have.toLocaleString() : "None"} at ${where}. This would be rejected.`
+          : qty ? `${(out ? have - qty : have + qty).toLocaleString()} at ${where} after this` : `${have.toLocaleString()} at ${where}`;
+      });
+    };
+    const addLine = () => { box.append(tpl.content.cloneNode(true)); return box.lastElementChild; };
+    // used by the scanner: a part already on the list is not added twice
+    addPart = id => {
+      const lines = $$("[data-line]", box);
+      if (!$(`option[value="${id}"]`, tpl.content)) return null;
+      let line = lines.find(l => $("select", l).value === id), isNew = !line;
+      if (!line) line = lines.find(l => !$("select", l).value) || addLine();
+      $("select", line).value = id; refresh();
+      return { name: $("select", line).selectedOptions[0].text, isNew, line };
+    };
+    $("[data-add]", basket).addEventListener("click", () => { $("select", addLine()).focus(); refresh(); });
+    box.addEventListener("click", e => { const b = e.target.closest("[data-remove]"); if (b) { b.closest("[data-line]").remove(); refresh(); } });
+    basket.addEventListener("input", refresh); refresh();
+    // tapping a drawer adds that part and puts the cursor on its quantity; picked drawers stay marked
+    const mark = () => { const on = $$("[data-line] select", box).map(s => s.value); $$("[data-pick]").forEach(d => d.classList.toggle("on", on.includes(d.dataset.pick))); };
+    $$("[data-pick]").forEach(d => d.addEventListener("click", () => { const hit = addPart(d.dataset.pick); if (hit) { mark(); $("input", hit.line).focus(); } }));
+    basket.addEventListener("input", mark); box.addEventListener("click", () => setTimeout(mark)); mark();
+  }
+
