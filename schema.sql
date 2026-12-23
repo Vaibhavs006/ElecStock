@@ -59,6 +59,16 @@ CREATE TABLE PROJECT (
     deadline_date DATE NOT NULL
 );
 
+CREATE TABLE PROJECT_PART (
+    project_id   INT NOT NULL,
+    component_id INT NOT NULL,
+    quantity     INT NOT NULL,
+    PRIMARY KEY (project_id, component_id),
+    CONSTRAINT fk_pp_project   FOREIGN KEY (project_id)   REFERENCES PROJECT(project_id) ON DELETE CASCADE,
+    CONSTRAINT fk_pp_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id),
+    CONSTRAINT chk_pp_qty CHECK (quantity > 0)
+);
+
 CREATE TABLE PURCHASE_ORDER (
     po_id          INT AUTO_INCREMENT PRIMARY KEY,
     supplier_id    INT NOT NULL,
