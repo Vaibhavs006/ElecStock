@@ -16,6 +16,10 @@
     setTimeout(() => $$("button:not([type=button])", f).forEach(b => { b.disabled = true; }))));
   window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
 
+  // the "SQL" button takes you to the panel, and steps aside while the panel is on screen
+  const jump = $(".sqljump"), panel = $("#sql");
+  if (jump && panel) new IntersectionObserver(([e]) => jump.classList.toggle("away", e.isIntersecting)).observe(panel);
+
   // "/" jumps to the search box
   document.addEventListener("keydown", e => {
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.target.closest("input, select, textarea")) { e.preventDefault(); $(".find input")?.focus(); }
