@@ -261,6 +261,23 @@ BEGIN
             @app_user_id);
 END$$
 
+CREATE TRIGGER trg_project_after_insert
+AFTER INSERT ON PROJECT
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PROJECT', NEW.project_id, CONCAT('INSERT ',NEW.name,' deadline=',NEW.deadline_date), @app_user_id);
+END$$
+
+CREATE TRIGGER trg_project_after_update
+AFTER UPDATE ON PROJECT
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PROJECT', NEW.project_id,
+            CONCAT('UPDATE ',NEW.name,' deadline ',OLD.deadline_date,'->',NEW.deadline_date), @app_user_id);
+END$$
+
 -- login lockout / unlock events (password_hash is never written to the log)
 CREATE TRIGGER trg_user_after_update
 AFTER UPDATE ON APP_USER
