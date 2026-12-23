@@ -65,3 +65,28 @@ def runs_out(on_hand, monthly_use, today):
     return today + timedelta(days=days) if days <= 365 else False
 
 
+def reorder_suggestions():
+    """Parts to buy: stock plus open orders is at the reorder level, or will not cover what is needed.
+
+    Needed = the larger of the forecast and the parts lists of upcoming projects.
+    Quantity = needed + reorder level - (on hand + on order).
+    """
+    forecasts, offers, coming, projects = forecast_all(), ranked_offers(), on_order(), project_needs(date.today())
+    out = []
+    for s in query("SELECT * FROM v_current_stock ORDER BY part_number"):
+        cid = s["component_id"]
+        listed, names = projects.get(cid, (0, []))
+        forecast = ceil(forecasts[cid]["ma_next"] or 0)
+        demand = max(forecast, listed)
+        available = int(s["on_hand"]) + coming.get(cid, 0)
+        qty = demand + s["reorder_level"] - available
+        low = available <= s["reorder_level"]
+        if qty <= 0 or not (low or available < demand):
+            continue
+        ranked = offers.get(cid, [])
+        reason = "Below reorder level" if low else f"Needed for {names[0]}" if listed > forecast else "Won't last the month"
+        out.append(dict(s, on_order=coming.get(cid, 0), demand=demand, qty=qty, reason=reason,
+                        supplier=ranked[0] if ranked else None, others=ranked[1:]))
+    return out
+
+
