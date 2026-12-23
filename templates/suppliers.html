@@ -1,27 +1,15 @@
-{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Suppliers{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Suppliers{% endblock %}
+{% block sub %}<p>Who you buy from, and whether they deliver on time.</p>{% endblock %}
+{% block actions %}{{ ui.export('reliability') }}{% if session.role == 'ADMIN' %}{{ ui.opener('new-supplier','New supplier') }}{% endif %}{% endblock %}
 {% block content %}
-<div class="row g-3">
-<div class="col-lg-7"><div class="card p-3"><h5>Suppliers</h5>
-<table class="table table-sm"><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Email</th></tr></thead><tbody>
-{% for s in suppliers %}<tr><td>{{ s.supplier_id }}</td><td>{{ s.name }}</td><td>{{ s.phone or '' }}</td><td>{{ s.email or '' }}</td></tr>{% endfor %}
-</tbody></table></div></div>
-{% if session.role == 'ADMIN' %}
-<div class="col-lg-5"><div class="card p-3"><h5>Add supplier</h5>
-{{ err(errors,'_form') }}
-<form method="post" novalidate>
-  {{ csrf() }}
-  <label class="form-label">Name {{ req() }}</label>
-  <input class="form-control{{ inv(errors,'name') }}" name="name" value="{{ form.name or '' }}" required minlength="2" maxlength="120">
-  {{ err(errors,'name') }}
-  <label class="form-label mt-2">Phone</label>
-  <input class="form-control{{ inv(errors,'phone') }}" name="phone" type="tel" value="{{ form.phone or '' }}" maxlength="20" pattern="\+?[0-9 \-]{7,20}" placeholder="+91-80-4000-1111">
-  {{ err(errors,'phone') }}
-  <label class="form-label mt-2">E-mail</label>
-  <input class="form-control{{ inv(errors,'email') }}" name="email" type="email" value="{{ form.email or '' }}" maxlength="120">
-  {{ err(errors,'email') }}
-  <div class="form-text">Give at least a phone number or an e-mail address.</div>
-  <button class="btn btn-primary mt-3">Add supplier</button>
-</form></div></div>
-{% endif %}
-</div>
+<div class="panel"><table class="table"><thead><tr><th>Supplier</th><th>Delivery</th><th class="num d-none d-sm-table-cell">Average</th><th class="num d-none d-md-table-cell">On time</th><th class="d-none d-lg-table-cell">Contact</th></tr></thead><tbody>
+{% for s in suppliers %}{% set d = s.avg_delay_days %}<tr><td class="fw-medium">{{ s.name }}</td><td>{{ ui.delay(d) }}</td>
+<td class="num d-none d-sm-table-cell">{% if d is not none %}{{ d|abs }} days {{ 'late' if d > 0 else 'early' }}{% endif %}</td><td class="num d-none d-md-table-cell">{% if s.delivered_orders %}{{ s.on_time_orders or 0 }} of {{ s.delivered_orders }}<svg class="bar mini" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="bg" width="100" height="6"/><rect class="ok" width="{{ (s.on_time_orders or 0) * 100 / s.delivered_orders }}" height="6"/></svg>{% endif %}</td>
+<td class="d-none d-lg-table-cell">{{ s.phone or '' }}{% if s.email %}<div class="muted small">{{ s.email }}</div>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<details class="how"><summary>How this works</summary><p>The view <code>v_supplier_reliability</code> averages <code>DATEDIFF(delivered_date, promised_date)</code> over each supplier's delivered orders.</p></details>
+{% if session.role == 'ADMIN' %}{% call ui.dialog('new-supplier','New supplier','Add supplier',open=errors) %}{{ err(errors,'_form') }}
+  {% call ui.field(errors,'name','Name') %}<input class="form-control{{ inv(errors,'name') }}" id="f-name" name="name" value="{{ form.name or '' }}" required minlength="2" maxlength="120">{% endcall %}
+  {% call ui.field(errors,'phone','Phone',hint='Give a phone number, an e-mail address, or both.') %}<input class="form-control{{ inv(errors,'phone') }}" id="f-phone" name="phone" type="tel" value="{{ form.phone or '' }}" maxlength="20">{% endcall %}
+  {% call ui.field(errors,'email','E-mail') %}<input class="form-control{{ inv(errors,'email') }}" id="f-email" name="email" type="email" value="{{ form.email or '' }}" maxlength="120">{% endcall %}
+{% endcall %}{% endif %}
 {% endblock %}

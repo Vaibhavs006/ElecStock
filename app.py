@@ -358,11 +358,15 @@ def suppliers():
             except mysql.connector.Error as e:
                 field, msg = db_error_message(e)
                 errors[field or "_form"] = msg
-        flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
-    return render_template("suppliers.html", suppliers=query("SELECT * FROM SUPPLIER ORDER BY supplier_id"),
+        flash_errors(errors)
+    return render_template("suppliers.html",
+                           suppliers=query("SELECT s.*, r.delivered_orders, r.on_time_orders, r.avg_delay_days FROM SUPPLIER s "
+                                           "JOIN v_supplier_reliability r USING(supplier_id) "
+                                           "ORDER BY r.avg_delay_days IS NULL, r.avg_delay_days"),
                            errors=errors, form=form)
 
 
+# ---------------------------------------------------------------- projects
 # ---------------------------------------------------------------- stock movements
 @app.route("/movements", methods=["GET", "POST"])
 @login_required
@@ -470,8 +474,7 @@ def po_detail(po_id):
 @app.route("/reliability")
 @login_required
 def reliability():
-    return render_template("reliability.html",
-                           rows=query("SELECT * FROM v_supplier_reliability ORDER BY avg_delay_days"))
+    return redirect(url_for("suppliers"))  # now part of the suppliers page
 
 
 @app.route("/forecast", methods=["GET", "POST"])
