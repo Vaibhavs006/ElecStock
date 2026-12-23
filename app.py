@@ -740,6 +740,29 @@ def pos():
     return render_template("pos.html", pos=rows, pg=pg, show=show, q=q, suppliers=sups, today=date.today(), errors=errors, form=form)
 
 
+def _add_po_item(cur, po_id, form):
+    # FOR SHARE holds the order open until this commits, so it cannot be delivered without the new item
+    cur.execute("SELECT status FROM PURCHASE_ORDER WHERE po_id=%s FOR SHARE", (po_id,))
+    if cur.fetchone()["status"] != "OPEN":
+        abort(400, "This purchase order is already closed")
+    cur.execute("INSERT INTO PO_ITEM(po_id,component_id,quantity) VALUES (%s,%s,%s) "
+                "ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)",
+                (po_id, form["component_id"], form["quantity"]))
+
+
+def _deliver_po(cur, po_id, delivered, location_id):
+    """Close the order and book its stock together: if any step fails, none of it is saved."""
+    # the UPDATE locks the order; "AND status='OPEN'" lets only one of two simultaneous deliveries through
+    cur.execute("UPDATE PURCHASE_ORDER SET delivered_date=%s, status='DELIVERED' WHERE po_id=%s AND status='OPEN'",
+                (delivered, po_id))
+    if cur.rowcount != 1:
+        abort(400, "This purchase order is already closed")
+    # fixed component order, so two deliveries lock components in the same sequence
+    cur.execute("SELECT component_id, quantity FROM PO_ITEM WHERE po_id=%s ORDER BY component_id", (po_id,))
+    for it in cur.fetchall():
+        cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,po_id,location_id,type,qty,moved_on,recorded_by) "
+                    "VALUES (%s,%s,%s,'IN',%s,%s,%s)",
+                    (it["component_id"], po_id, location_id, it["quantity"], delivered, uid()))
 
 
 @app.route("/pos/<int:po_id>", methods=["GET", "POST"])
