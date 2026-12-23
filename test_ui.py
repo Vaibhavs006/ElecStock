@@ -218,6 +218,60 @@ def main():
         check("UI-22", "Front end", "Inventory: the low filter shows only low parts, and typing filters by name",
               low_rows == page.locator("tr[data-tags*=low]").count() >= 2 and page.locator("tbody tr:visible").count() == 4)
 
+        # ---------------- admin screens
+        page.goto(f"{BASE}/projects")
+        no_form = page.locator("button:has-text('Add project')").count() == 0
+        code = page.goto(f"{BASE}/components/12/edit").status
+        check("UI-23", "Security", "MEMBER can view projects but gets no add form, and HTTP 403 on component edit",
+              no_form and code == 403, f"{no_form} {code}")
+
+        login(page, "admin", "admin123")
+        page.goto(f"{BASE}/components/12/edit")
+        page.fill("input[name=reorder_level]", "-1")
+        page.click("button:has-text('Save changes')")
+        bad = page.locator(".invalid-feedback").count() == 1
+        page.fill("input[name=reorder_level]", "25")
+        page.click("button:has-text('Save changes')")
+        check("UI-24", "Admin", "Component edit: invalid value refused, valid change saved",
+              bad and "Changes saved" in flash(page) and page.locator("[data-stat=reorder]").inner_text() == "25")
+
+        page.select_option("select[name=supplier_id]", label="Element14 India")
+        page.fill("input[name=unit_price]", "0")
+        page.click("button:has-text('Save')")
+        bad = "Price must be" in page.locator(".invalid-feedback").inner_text()
+        for price in ("199.50", "210.75"):  # second save must update, not add a second row
+            page.select_option("select[name=supplier_id]", label="Element14 India")
+            page.fill("input[name=unit_price]", price)
+            page.click("button:has-text('Save')")
+        row = page.locator("tr:has-text('Element14 India')")
+        check("UI-25", "Admin", "Supplier price: zero refused, new price added, second save updates it",
+              bad and row.count() == 1 and "210.75" in row.inner_text())
+
+        page.goto(f"{BASE}/projects")
+        page.click("button:has-text('New project')")
+        page.click("button:has-text('Add project')")
+        bad = page.locator(".invalid-feedback").count() == 2
+        page.fill("input[name=name]", "Drone Challenge")
+        page.fill("input[name=deadline_date]", "2027-03-15")
+        page.click("button:has-text('Add project')")
+        page.wait_for_url("**/projects/*")
+        page.click("button:has-text('Edit')")
+        page.fill(".modal.show input[name=deadline_date]", "2027-04-20")
+        page.click("button:has-text('Save changes')")
+        page.wait_for_selector(".alert-success:has-text('Changes saved')")
+        check("UI-26", "Admin", "Project: empty form refused, project added, deadline edited",
+              bad and "20 Apr 2027" in page.locator(".head").inner_text())
+
+        page.goto(f"{BASE}/projects")
+        page.click("button:has-text('New project')")
+        page.fill("input[name=name]", "Robotics Final")
+        page.fill("input[name=deadline_date]", (next_month + timedelta(days=9)).isoformat())
+        with page.expect_navigation():
+            page.click("button:has-text('Add project')")
+        page.goto(f"{BASE}/forecast")
+        check("UI-28", "Forecast", "A deadline next month raises every forecast by the learned factor",
+              "deadline is close" in page.locator(".head").inner_text() and "learned from past deadline" in page.content())
+
         page.goto(f"{BASE}/")
         check("UI-22", "Front end", "Dashboard highlights low-stock components",
               page.locator("span.badge:has-text('LOW')").count() >= 3)
