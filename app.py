@@ -900,6 +900,27 @@ def export(name, fmt):
 
 
 # ---------------------------------------------------------------- photos
+@app.route("/photos/<part_number>", methods=["GET", "POST"])
+@login_required
+def component_photo(part_number):
+    if request.method == "GET":
+        data = get_photo(part_number) or abort(404)
+        # the address changes with every new photo (?v=), so browsers may keep this one
+        return Response(data, mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+    if session["role"] != "ADMIN":
+        abort(403)
+    c = query("SELECT component_id FROM COMPONENT WHERE part_number=%s", (part_number,), one=True) or abort(404)
+    if request.form.get("remove"):
+        remove_photo(part_number)
+        flash("Photo removed", "success")
+    else:
+        file = request.files.get("photo")
+        problem = save_photo(part_number, file.stream) if file and file.filename else "Choose a photo first."
+        flash(problem or "Photo saved", "danger" if problem else "success")
+    return redirect(url_for("component_detail", component_id=c["component_id"]))
+
+
+# ---------------------------------------------------------------- QR codes
 @login_required
 def component_detail(component_id):
     c = query("SELECT * FROM v_current_stock WHERE component_id=%s", (component_id,), one=True) or abort(404)
