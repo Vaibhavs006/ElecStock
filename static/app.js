@@ -20,3 +20,31 @@
   document.addEventListener("keydown", e => {
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.target.closest("input, select, textarea")) { e.preventDefault(); $(".find input")?.focus(); }
   });
+  // list or cabinet; the choice is remembered in this browser
+  $$("[data-views]").forEach(box => {
+    const key = box.dataset.views, buttons = $$("[data-view]", box);
+    const show = v => { buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v))); $$("[data-panel]", box).forEach(p => { p.hidden = p.dataset.panel !== v; }); };
+    buttons.forEach(b => b.addEventListener("click", () => { show(b.dataset.view); try { localStorage.setItem(key, b.dataset.view); } catch { /* private window */ } }));
+    try { if (localStorage.getItem(key) === "cabinet") show("cabinet"); } catch { /* private window */ }
+  });
+
+  // ---- lists you can search and filter
+  $$("[data-list]").forEach(box => {
+    const text = $("[data-search]", box), chips = $$("[data-chip]", box), rows = $$("[data-tags]", box), none = $("[data-none]", box);
+    let tag = "";
+    const show = () => {
+      const q = (text?.value || "").trim().toLowerCase();
+      let n = 0;
+      rows.forEach(r => {
+        const on = (!tag || r.dataset.tags.split("|").includes(tag)) && r.textContent.toLowerCase().includes(q);
+        r.hidden = !on; n += on;
+      });
+      if (none) none.hidden = n > 0;
+    };
+    const pick = value => { tag = value; chips.forEach(c => c.setAttribute("aria-pressed", String(c.dataset.chip === tag))); show(); };
+    text?.addEventListener("input", show);
+    chips.forEach(c => c.addEventListener("click", () => pick(c.dataset.chip)));
+    const start = new URLSearchParams(location.search).get("show");
+    if (start && chips.some(c => c.dataset.chip === start)) pick(start);
+  });
+
