@@ -332,6 +332,73 @@ def main():
         check("UI-35", "Orders", "Cancelling an open order puts its parts back on the list to order",
               cancelled and page.locator("input[name=pick]:not([disabled])").count() >= 1)
 
+        # ---------------- several parts, undo, history
+        stock_of = lambda cid: int(page.evaluate(f"fetch('/components/{cid}').then(r=>r.text()).then(t=>new DOMParser().parseFromString(t,'text/html').querySelector('.stats strong').textContent)").replace(",", ""))
+        page.goto(f"{BASE}/movements?component_id=1&qty=20&component_id=2&qty=30")
+        before = stock_of(1), stock_of(2), stock_of(9)
+        page.click("button:has-text('Add another part')")
+        last = page.locator("[data-line]").last
+        last.locator("select").select_option("9")
+        last.locator("input").fill("99999")
+        page.click("button:text-is('Record')")
+        none_taken = "nothing was taken" in page.locator(".alert-danger").inner_text() and (stock_of(1), stock_of(2), stock_of(9)) == before
+        kept = page.locator("[data-line]").count() == 3
+        page.locator("[data-line]").last.locator("[data-remove]").click()
+        page.click("button:has-text('Try again')")
+        both = page.locator(".alert-success").inner_text()
+        check("UI-37", "Basket", "Three parts, one short: nothing taken and the list is kept; without it the other two go through",
+              none_taken and kept and "20 ×" in both and "30 ×" in both and (stock_of(1), stock_of(2)) == (before[0] - 20, before[1] - 30), both)
+        page.goto(f"{BASE}/movements?component_id=12&qty=5000")
+        have = stock_of(12)
+        page.click("button:text-is('Record')")
+        page.click("button:has-text(\"Take what's available\")")
+        page.wait_for_selector(".alert-success")
+        check("UI-38", "Basket", "'Take what's available' takes exactly what is there", stock_of(12) == 0 and f"{have} ×" in page.locator(".alert-success").inner_text())
+        with page.expect_navigation():
+            page.locator("tr:has-text('IC-ESP32-WROOM') button:has-text('Undo')").first.click()
+        undone = "Undone" in flash(page) and stock_of(12) == have
+        page.goto(f"{BASE}/history?component_id=12")
+        rows = page.locator("tbody tr").all_inner_texts()
+        check("UI-39", "Undo", "Undo puts the parts back; both entries stay in the history and can't be undone again",
+              undone and "Undo" in rows[0] and "Undone" in rows[1] and page.locator("tbody tr").nth(1).locator("button").count() == 0, str(rows[:2]))
+        page.goto(f"{BASE}/history?kind=OUT")
+        first = page.locator("tbody tr").count()
+        page.click("a[rel=next]")
+        on_two = "Page 2 of" in page.locator(".pager").inner_text() and "kind=OUT" in page.url
+        page.select_option("select[name=kind]", "rejected")
+        page.wait_for_url("**kind=rejected**")
+        tags = page.locator("tbody .tag").all_inner_texts()
+        check("UI-40", "History", "25 entries a page, filters survive paging, and Rejected shows only rejected entries",
+              first == 25 and on_two and tags and set(tags) == {"Rejected"}, f"{first} {page.url} {set(tags)}")
+
+        # ---------------- project parts lists
+        page.goto(f"{BASE}/projects")
+        page.click("text=Drone Challenge")
+        for cid, need in (("5", "10"), ("13", "500")):
+            page.click("button:has-text('Add part')")
+            page.locator(".modal.show select[name=component_id]").select_option(cid)
+            page.fill(".modal.show input[name=quantity]", need)
+            with page.expect_navigation():
+                page.click("button:has-text('Add to list')")
+        listed = page.locator("table").first.inner_text()
+        missing = 500 - stock_of(13)
+        ok = "Ready to take" in listed and f"{missing} missing" in listed
+        project_url = page.url
+        with page.expect_navigation():
+            page.click("button:has-text(\"Order what's missing\")")
+        ordered = "Created order" in flash(page) and str(missing) in page.locator("tr:has-text('IC-L293D')").inner_text()
+        page.goto(project_url)
+        way = "On the way" in page.locator("tr:has-text('IC-L293D')").inner_text() and page.locator("button:has-text(\"Order what's missing\")").count() == 0
+        check("UI-41", "Projects", "Parts list shows what is missing, orders exactly that much, then offers no second order", ok and ordered and way, f"{listed} {missing}")
+        page.click("text=Take out what's ready")
+        filled = [(x.locator("select").input_value(), x.locator("input").input_value()) for x in page.locator("[data-line]").all()]
+        page.click("button:text-is('Record')")
+        page.wait_for_selector(".alert-success")
+        page.goto(project_url)
+        check("UI-42", "Projects", "'Take out what's ready' fills in the form for the project, and the list updates afterwards",
+              ("5", "10") in filled and "Done" in page.locator("tr:has-text('CAP-100N-0805')").first.inner_text()
+              and page.locator(".tile strong").nth(1).inner_text() != "₹0.00", str(filled))
+
 
         # ---------------- system: unlock + audit
         login(page, "admin", "admin123")
