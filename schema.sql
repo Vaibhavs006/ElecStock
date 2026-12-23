@@ -104,6 +104,9 @@ CREATE TABLE STOCK_MOVEMENT (
     component_id INT NOT NULL,
     po_id        INT NULL,
     project_id   INT NULL,
+    location_id  INT NOT NULL DEFAULT 1,
+    transfer_id  INT NULL,
+    reverses_id  INT NULL,                     -- set on the entry that undoes another one
     type         ENUM('IN','OUT') NOT NULL,
     qty          INT NOT NULL,
     moved_on     DATE NOT NULL,
@@ -112,6 +115,10 @@ CREATE TABLE STOCK_MOVEMENT (
     CONSTRAINT fk_sm_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id),
     CONSTRAINT fk_sm_po        FOREIGN KEY (po_id)        REFERENCES PURCHASE_ORDER(po_id),
     CONSTRAINT fk_sm_project   FOREIGN KEY (project_id)   REFERENCES PROJECT(project_id),
+    CONSTRAINT fk_sm_location  FOREIGN KEY (location_id)  REFERENCES LOCATION(location_id),
+    CONSTRAINT fk_sm_transfer  FOREIGN KEY (transfer_id)  REFERENCES STOCK_TRANSFER(transfer_id),
+    CONSTRAINT fk_sm_reverses  FOREIGN KEY (reverses_id)  REFERENCES STOCK_MOVEMENT(movement_id),
+    CONSTRAINT uq_sm_reverses  UNIQUE (reverses_id),   -- an entry can be undone only once
     CONSTRAINT fk_sm_user      FOREIGN KEY (recorded_by)  REFERENCES APP_USER(user_id),
     CONSTRAINT chk_sm_qty CHECK (qty > 0),
     INDEX idx_sm_comp_date (component_id, moved_on)
