@@ -418,6 +418,34 @@ def _(cur):
     assert refused(put_in)
 
 
+@test("T31", "Basket", "elec_web", "Several parts together: one short part means none are taken, and only that attempt is recorded")
+def _(cur):
+    form = {"project_id": None, "location_id": 1, "type": "OUT", "moved_on": "2026-11-30", "lines": [(1, 10), (5, 10), (12, 99999)]}
+    before = [on_hand(cur, c) for c in (1, 5, 12)]
+    cur.execute("SELECT COUNT(*) FROM STOCK_MOVEMENT")
+    n = cur.fetchone()[0]
+    assert app_call(cur, "_record_basket", form) == [(12, 99999)]
+    assert [on_hand(cur, c) for c in (1, 5, 12)] == before
+    cur.execute("SELECT COUNT(*), SUM(status='REJECTED' AND component_id=12 AND qty=99999) FROM STOCK_MOVEMENT")
+    total, rejected = cur.fetchone()
+    assert (total, rejected) == (n + 1, 1), (total, n, rejected)
+    form["lines"] = [(1, 10), (5, 10)]
+    assert app_call(cur, "_record_basket", form) == [] and on_hand(cur, 5) == before[1] - 10
+
+
+@test("T32", "Parts List", "elec_web", "PROJECT_PART: one line per part, positive quantity, changes audited; still no DELETE on stock")
+def _(cur):
+    cur.execute("SET @app_user_id = 1")
+    cur.execute("INSERT INTO PROJECT_PART VALUES (3, 5, 20)")
+    expect_error(cur, "INSERT INTO PROJECT_PART VALUES (3, 5, 9)", (), "Duplicate entry")
+    expect_error(cur, "INSERT INTO PROJECT_PART VALUES (3, 6, 0)", (), "chk_pp_qty")
+    cur.execute("UPDATE PROJECT_PART SET quantity=25 WHERE project_id=3 AND component_id=5")
+    cur.execute("DELETE FROM PROJECT_PART WHERE project_id=3 AND component_id=5")
+    cur.execute("SELECT LEFT(action,6) FROM AUDIT_LOG WHERE table_name='PROJECT_PART' AND row_id='3/5' ORDER BY log_id DESC LIMIT 3")
+    assert [r[0] for r in cur.fetchall()] == ["DELETE", "UPDATE", "INSERT"]
+    expect_error(cur, "DELETE FROM STOCK_MOVEMENT WHERE movement_id=1", (), "command denied")
+
+
 if __name__ == "__main__":
     for tid, cat, who, desc, ok, note in results:
         print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
