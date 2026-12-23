@@ -155,11 +155,16 @@ BEFORE INSERT ON STOCK_MOVEMENT
 FOR EACH ROW
 BEGIN
     DECLARE v_on_hand INT;
+    DECLARE v_locked  INT;
+    SELECT component_id INTO v_locked
+      FROM COMPONENT WHERE component_id = NEW.component_id FOR UPDATE;
     IF NEW.type = 'OUT' THEN
         SELECT COALESCE(SUM(CASE WHEN type='IN' THEN qty ELSE -qty END),0)
           INTO v_on_hand
           FROM STOCK_MOVEMENT
-         WHERE component_id = NEW.component_id AND status = 'OK';
+         WHERE component_id = NEW.component_id
+           AND location_id = NEW.location_id AND status = 'OK'
+           FOR SHARE;
         IF NEW.qty > v_on_hand THEN
             SET NEW.status = 'REJECTED';
         END IF;
