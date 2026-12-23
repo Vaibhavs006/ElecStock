@@ -206,7 +206,10 @@ FOR EACH ROW
 BEGIN
     INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
     VALUES ('COMPONENT', NEW.component_id,
-            CONCAT('UPDATE ',NEW.part_number,' reorder ',OLD.reorder_level,'->',NEW.reorder_level),
+            LEFT(CONCAT('UPDATE ',NEW.part_number,
+                 ' reorder ',OLD.reorder_level,'->',NEW.reorder_level,
+                 IF(OLD.category <> NEW.category, CONCAT(' category ',OLD.category,'->',NEW.category), ''),
+                 IF(OLD.name <> NEW.name, CONCAT(' name ',OLD.name,'->',NEW.name), '')), 200),
             @app_user_id);
 END$$
 
