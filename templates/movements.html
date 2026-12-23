@@ -1,40 +1,33 @@
-{% extends "base.html" %}{% from "_form.html" import csrf, inv, err, req %}{% block title %}Stock movements{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Take out / put in{% endblock %}
+{% macro line(i, l, live=True) %}<div class="line" data-line><div class="pick"><select class="form-select mono{{ inv(errors,'component_id_%d'|format(i)) if live }}" name="component_id" aria-label="Part" required><option value="">Choose a part</option>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if live and l.component_id == c.component_id }}>{{ c.part_number }}</option>{% endfor %}</select></div>
+  <input class="form-control{{ inv(errors,'qty_%d'|format(i)) if live }}" type="number" inputmode="numeric" name="qty" min="1" max="100000" step="1" placeholder="Qty" aria-label="Quantity" value="{{ l.qty if live }}" required>
+  <button class="btn btn-quiet rm" type="button" data-remove aria-label="Remove this part">{{ ui.ico('x') }}</button>
+  <div class="note" data-avail role="status"></div>{% if live %}{{ err(errors,'component_id_%d'|format(i)) }}{{ err(errors,'qty_%d'|format(i)) }}{% endif %}</div>{% endmacro %}
 {% block content %}
-{% if result %}
-  {% if result.status == 'REJECTED' %}
-  <div class="alert alert-danger"><strong>REJECTED by trigger.</strong>
-    Tried to issue {{ result.qty }} × {{ result.part_number }}, but only {{ result.on_hand }} on hand.
-    The row was still stored (movement #{{ result.movement_id }}, status = REJECTED), so it does not count toward stock and is visible in the audit log.</div>
-  {% else %}
-  <div class="alert alert-success">Movement #{{ result.movement_id }} recorded: {{ result.type }} {{ result.qty }} × {{ result.part_number }}. On hand now {{ result.on_hand }}.</div>
-  {% endif %}
-{% endif %}
+{% if short %}<div class="alert alert-danger" role="alert"><div><strong>Not enough stock, so nothing was taken.</strong>
+  <ul class="mb-0 mt-1 ps-3">{% for part, q, have in short %}<li>{{ part }}: you asked for {{ q|n }}, {{ place[form.location_id] }} has {{ have|n }}.</li>{% endfor %}</ul>
+  <div class="mt-1">The attempt is on record as REJECTED.</div></div></div>{% endif %}
+{% if done %}<div class="alert alert-success" role="status"><div><strong>{{ 'Took out' if done.type == 'OUT' else 'Put in' }} {% for c, q in done.lines %}{{ q|n }} × {{ parts[c] }}{{ ', ' if not loop.last }}{% endfor %}.</strong>{% if done.lines|length == 1 %} {{ place[done.location_id] }} now has {{ stock_map.get(done.lines[0][0], {}).get(done.location_id, 0)|n }}.{% endif %}</div></div>{% endif %}
 <div class="row g-3">
-<div class="col-lg-4"><div class="card p-3"><h5>Record movement</h5>
-<form method="post" novalidate>
-  {{ csrf() }}
-  {{ err(errors,'_form') }}
-  <label class="form-label">Component {{ req() }}</label>
-  <select class="form-select{{ inv(errors,'component_id') }}" name="component_id" required>{% for c in components %}<option value="{{ c.component_id }}" {{ 'selected' if form.component_id == c.component_id }}>{{ c.part_number }} (on hand {{ c.on_hand }})</option>{% endfor %}</select>
-  {{ err(errors,'component_id') }}
-  <label class="form-label mt-2">Type {{ req() }}</label>
-  <select class="form-select{{ inv(errors,'type') }}" name="type" required><option {{ 'selected' if form.type == 'OUT' }}>OUT</option><option {{ 'selected' if form.type == 'IN' }}>IN</option></select>
-  {{ err(errors,'type') }}
-  <label class="form-label mt-2">Quantity {{ req() }}</label>
-  <input class="form-control{{ inv(errors,'qty') }}" type="number" name="qty" min="1" max="100000" step="1" value="{{ request.form.qty if errors else '' }}" required>
-  {{ err(errors,'qty') }}
-  <label class="form-label mt-2">Project (optional)</label>
-  <select class="form-select{{ inv(errors,'project_id') }}" name="project_id"><option value="">—</option>{% for p in projects %}<option value="{{ p.project_id }}" {{ 'selected' if form.project_id == p.project_id }}>{{ p.name }} ({{ p.deadline_date }})</option>{% endfor %}</select>
-  {{ err(errors,'project_id') }}
-  <label class="form-label mt-2">Date {{ req() }}</label>
-  <input class="form-control{{ inv(errors,'moved_on') }}" type="date" name="moved_on" max="{{ today }}" value="{{ request.form.moved_on if errors else today }}" required>
-  {{ err(errors,'moved_on') }}
-  <button class="btn btn-primary mt-3">Record</button>
-</form></div></div>
-<div class="col-lg-8"><div class="card p-3"><h5>Recent movements</h5>
-<table class="table table-sm"><thead><tr><th>#</th><th>Date</th><th>Part</th><th>Type</th><th class="text-end">Qty</th><th>Status</th><th>By</th></tr></thead><tbody>
-{% for m in recent %}<tr><td>{{ m.movement_id }}</td><td>{{ m.moved_on }}</td><td>{{ m.part_number }}</td><td>{{ m.type }}</td><td class="text-end">{{ m.qty }}</td>
-<td>{% if m.status == 'REJECTED' %}<span class="badge bg-danger">REJECTED</span>{% else %}<span class="badge bg-success">OK</span>{% endif %}</td><td>{{ m.username }}</td></tr>{% endfor %}
+<div class="col-lg-5 col-xl-4 order-lg-2"><div class="panel basket"><form method="post" novalidate data-basket="stock-map">{{ csrf() }}{{ err(errors,'_form') }}
+  <div class="field"><div class="seg" role="radiogroup" aria-label="What are you doing?">{% for v, t in [('OUT','Take out'),('IN','Put in')] %}<div><input type="radio" name="type" id="type-{{ v }}" value="{{ v }}" {{ 'checked' if (form.type or 'OUT') == v }}><label class="d-block" for="type-{{ v }}">{{ t }}</label></div>{% endfor %}</div>{{ err(errors,'type') }}</div>
+  <div class="field"><div class="form-label">Parts</div><div data-lines>{% for l in form.raw or [{}] %}{{ line(loop.index0, l) }}{% endfor %}</div>
+    <div class="d-flex gap-2"><button class="btn btn-sm btn-quiet" type="button" data-add>{{ ui.ico('plus') }}Add another part</button><button class="btn btn-sm btn-quiet" type="button" data-bs-toggle="modal" data-bs-target="#scan">{{ ui.ico('camera') }}Scan a label</button></div></div>
+  <div class="row g-2"><div class="col-6">{% call ui.field(errors,'location_id','Location') %}<select class="form-select{{ inv(errors,'location_id') }}" id="f-location_id" name="location_id" required>{% for l in locations %}<option value="{{ l.location_id }}" {{ 'selected' if form.location_id == l.location_id }}>{{ l.name }}</option>{% endfor %}</select>{% endcall %}</div>
+  <div class="col-6">{% call ui.field(errors,'moved_on','Date') %}<input class="form-control{{ inv(errors,'moved_on') }}" id="f-moved_on" type="date" name="moved_on" max="{{ today }}" value="{{ request.form.moved_on if errors or short else today }}" required>{% endcall %}</div></div>
+  {% call ui.field(errors,'project_id','Project',True) %}<select class="form-select{{ inv(errors,'project_id') }}" id="f-project_id" name="project_id"><option value="">Not for a project</option>{% for p in projects %}<option value="{{ p.project_id }}" {{ 'selected' if form.project_id == p.project_id }}>{{ p.name }}</option>{% endfor %}</select>{% endcall %}
+  {% if short %}<div class="d-grid gap-2"><button class="btn btn-primary" name="fit" value="1">Take what's available</button><button class="btn btn-quiet">Try again with my changes</button></div>{% else %}<button class="btn btn-primary w-100">Record</button>{% endif %}
+</form><template id="line-template">{{ line(0, {}, False) }}</template></div></div>
+<div class="col-lg-7 col-xl-8 order-lg-1"><div class="panel cabinet-panel" data-list><div class="cap"><h2>Tap a drawer to add it</h2><input class="form-control form-control-sm w-auto" type="search" data-search placeholder="Find a part" aria-label="Find a part"></div>{{ ui.chips(components) }}
+  <div class="cabinet mt-3">{% for x in components %}{{ ui.drawer(x, True) }}{% endfor %}{% for _ in range(9) %}<span class="ghost"></span>{% endfor %}</div><div class="empty" data-none hidden>No drawers match.</div></div>
+<div class="panel"><div class="cap"><h2>Recent</h2><a href="{{ url_for('history') }}">See full history</a></div>
+<table class="table slim"><tbody>
+{% for m in recent %}<tr class="{{ 'off' if m.undone_by }}"><td><a class="part" href="{{ url_for('component_detail', component_id=m.component_id) }}">{{ ui.pic(m.part_number, m.category) }}<span><b>{{ m.part_number }}</b><small>{{ m.username }}, {{ m.moved_on|nice }}{% if m.project %}<span class="d-none d-md-inline">, {{ m.project }}</span>{% endif %}</small></span></a></td><td class="num q">{{ m.qty|n }}</td><td>{{ ui.move(m) }}</td><td class="num">{{ ui.undo(m) }}</td></tr>{% endfor %}
 </tbody></table></div></div>
 </div>
+<div class="modal fade" id="scan" tabindex="-1" aria-labelledby="scan-t"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h2 class="modal-title" id="scan-t">Scan a label</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+<div class="modal-body"><div class="cam" data-cam hidden><video playsinline muted></video></div><p data-scan-text role="status">Starting the camera…</p>
+<label class="btn btn-quiet w-100">{{ ui.ico('camera') }}Take a photo of the code<input class="visually-hidden" type="file" accept="image/*" capture="environment" data-scan-file></label></div>
+<div class="modal-footer"><button type="button" class="btn btn-primary" data-bs-dismiss="modal">Done</button></div></div></div></div>
 {% endblock %}
+{% block scripts %}<script type="application/json" id="stock-map">{{ stock_map|tojson }}</script>{% endblock %}

@@ -508,38 +508,63 @@ def undo_movement(movement_id):
     return redirect(safe_next(request.form.get("next")))
 
 
+def _record_basket(cur, form):
+    """Records every line, or none. Returns [(component, qty)] of the lines the trigger rejected."""
+    sql = ("INSERT INTO STOCK_MOVEMENT(component_id,project_id,location_id,type,qty,moved_on,recorded_by) "
+           "VALUES (%s,%s,%s,%s,%s,%s,%s)")
+
+    def add(cid, qty):
+        cur.execute(sql, (cid, form["project_id"], form["location_id"], form["type"], qty, form["moved_on"], uid()))
+        cur.execute("SELECT status FROM STOCK_MOVEMENT WHERE movement_id=%s", (cur.lastrowid,))
+        return cur.fetchone()["status"] == "OK"
+    cur.execute("SAVEPOINT basket")
+    short = [(cid, qty) for cid, qty in form["lines"] if not add(cid, qty)]
+    if short:  # take nothing, but keep the rejected attempts on record. The components stay locked throughout.
+        cur.execute("ROLLBACK TO SAVEPOINT basket")
+        for cid, qty in short:
+            add(cid, qty)
+    return short
+
+
 @app.route("/movements", methods=["GET", "POST"])
 @login_required
 def movements():
-    result, errors, form = None, {}, {}
-    components = query("SELECT component_id, part_number, on_hand FROM v_current_stock ORDER BY part_number")
-    projects = query("SELECT * FROM PROJECT ORDER BY deadline_date")
+    done, short, errors = None, [], {}
+    components = query("SELECT * FROM v_current_stock ORDER BY part_number")
+    parts = {c["component_id"]: c["part_number"] for c in components}
+    projects = query("SELECT * FROM PROJECT ORDER BY deadline_date DESC")
+    locs = locations()
+    # links from QR codes and project lists open this page with the lines filled in
+    ids, qtys = request.args.getlist("component_id", type=int), request.args.getlist("qty")
+    form = {"project_id": request.args.get("project_id", type=int),
+            "raw": [{"component_id": c, "qty": qtys[i] if i < len(qtys) else ""} for i, c in enumerate(ids)]}
     if request.method == "POST":
-        form, errors = validate_movement(request.form, {c["component_id"] for c in components},
-                                         {p["project_id"] for p in projects})
+        form, errors = validate_basket(request.form, set(parts), {p["project_id"] for p in projects},
+                                       {x["location_id"] for x in locs})
+        if not errors and request.form.get("fit"):  # "take what's there"
+            have = stock_map()
+            fits = [(c, min(q, have.get(c, {}).get(form["location_id"], 0))) for c, q in form["lines"]]
+            form["lines"] = [(c, q) for c, q in fits if q > 0]
+            if not form["lines"]:
+                errors["_form"] = "None of these parts are at that location."
         if not errors:
             try:
-                mid = execute(
-                    "INSERT INTO STOCK_MOVEMENT(component_id,project_id,type,qty,moved_on,recorded_by) "
-                    "VALUES (%s,%s,%s,%s,%s,%s)",
-                    (form["component_id"], form["project_id"], form["type"], form["qty"], form["moved_on"], uid()),
-                    user_id=uid())
-                # read back what the trigger decided
-                result = query("SELECT m.*, c.part_number, s.on_hand FROM STOCK_MOVEMENT m "
-                               "JOIN COMPONENT c USING(component_id) JOIN v_current_stock s USING(component_id) "
-                               "WHERE movement_id=%s", (mid,), one=True)
-                form = {}
-                components = query("SELECT component_id, part_number, on_hand FROM v_current_stock ORDER BY part_number")
+                short = transaction(lambda cur: _record_basket(cur, form), user_id=uid())
+                if not short:
+                    done, form = form, {"raw": []}
             except mysql.connector.Error as e:
                 field, msg = db_error_message(e)
                 errors[field or "_form"] = msg
         if errors:
-            flash(f"Please correct the {len(errors)} highlighted field(s).", "danger")
-    recent = query("SELECT m.*, c.part_number, u.username FROM STOCK_MOVEMENT m "
-                   "JOIN COMPONENT c USING(component_id) JOIN APP_USER u ON u.user_id=m.recorded_by "
-                   "ORDER BY movement_id DESC LIMIT 15")
-    return render_template("movements.html", result=result, recent=recent, today=date.today(),
-                           components=components, projects=projects, errors=errors, form=form)
+            flash_errors(errors)
+    stock = stock_map()
+    place = {x["location_id"]: x["name"] for x in locs}
+    return render_template(
+        "movements.html", done=done, parts=parts, place=place, components=components, projects=projects, locations=locs,
+        short=[(parts[c], q, stock.get(c, {}).get(form["location_id"], 0)) for c, q in short],
+        stock_map=stock, errors=errors, form=form, recent=movement_rows(limit=10), today=date.today())
+
+
 
 
 # ---------------------------------------------------------------- purchase orders
