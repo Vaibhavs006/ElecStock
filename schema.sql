@@ -212,7 +212,9 @@ FOR EACH ROW
 BEGIN
     INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
     VALUES ('STOCK_MOVEMENT', NEW.movement_id,
-            CONCAT('INSERT ',NEW.type,' qty=',NEW.qty,' comp=',NEW.component_id,' status=',NEW.status),
+            CONCAT('INSERT ',NEW.type,' qty=',NEW.qty,' comp=',NEW.component_id,' status=',NEW.status,
+                   ' loc=',NEW.location_id, IF(NEW.transfer_id IS NULL, '', CONCAT(' transfer=',NEW.transfer_id)),
+                   IF(NEW.reverses_id IS NULL, '', CONCAT(' undo=',NEW.reverses_id))),
             NEW.recorded_by);
 END$$
 
