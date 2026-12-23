@@ -9,6 +9,7 @@ import re
 from datetime import date
 
 CATEGORIES = ("Resistor", "Capacitor", "IC", "LED", "Transistor", "Other")
+ROLES = ("MEMBER", "ADMIN")
 MAX_QTY = 100000
 
 RE_USERNAME = re.compile(r"^[a-z][a-z0-9_]{2,49}$")
@@ -108,6 +109,21 @@ def validate_project(f):
     elif not 2020 <= d.year <= 2100:
         e["deadline_date"] = "Deadline year must be between 2020 and 2100."
     return {"name": name, "team": team, "deadline_date": d}, e
+
+
+def validate_user(f):
+    e = {}
+    username = f.get("username", "").strip().lower()
+    role, pw = f.get("role", ""), f.get("password", "")
+    if not RE_USERNAME.match(username):
+        e["username"] = "3–50 characters: start with a letter, then letters, digits or '_'."
+    if role not in ROLES:
+        e["role"] = "Choose a role from the list."
+    if not 8 <= len(pw) <= 128 or not re.search(r"[A-Za-z]", pw) or not re.search(r"\d", pw):
+        e["password"] = "Password must be 8–128 characters with at least one letter and one digit."
+    elif pw != f.get("confirm", ""):
+        e["confirm"] = "Passwords do not match."
+    return {"username": username, "role": role, "password": pw}, e
 
 
     today = today or date.today()
