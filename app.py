@@ -1021,15 +1021,31 @@ def audit():
 @app.route("/admin/users", methods=["GET", "POST"])
 @admin_required
 def admin_users():
-    if request.method == "POST":
+    errors, form = {}, {}
+    if request.method == "POST" and request.form.get("action") == "create":
+        form, errors = validate_user(request.form)
+        if not errors:
+            try:
+                execute("INSERT INTO APP_USER(username,role,password_hash) VALUES (%s,%s,%s)",
+                        (form["username"], form["role"], generate_password_hash(form["password"])), user_id=uid())
+                flash(f"{form['username']} can now sign in", "success")
+                return redirect(url_for("admin_users"))
+            except mysql.connector.Error as e:
+                field, msg = db_error_message(e)
+                errors[field or "_form"] = msg
+        flash_errors(errors)
+    elif request.method == "POST":
         target = request.form.get("user_id", type=int)
         execute("UPDATE APP_USER SET failed_logins=0, locked_until=NULL WHERE user_id=%s", (target,), user_id=uid())
         flash("Account unlocked", "success")
         return redirect(url_for("admin_users"))
     users = query("SELECT user_id, username, role, failed_logins, locked_until, locked_until > NOW() AS is_locked "
                   "FROM APP_USER ORDER BY user_id")
-    return render_template("admin_users.html", users=users)
+    return render_template("admin_users.html", users=users, errors=errors, form=form, roles=ROLES)
 
 
 if __name__ == "__main__":
-    app.run(debug=os.getenv("FLASK_DEBUG", "1") == "1", port=int(os.getenv("PORT", "5050")))
+    host = os.getenv("HOST", "127.0.0.1")  # HOST=0.0.0.0 lets phones on the same Wi-Fi open the app
+    # the debugger can run any code, so it is never switched on when other devices can connect
+    debug = host == "127.0.0.1" and os.getenv("FLASK_DEBUG", "1") == "1"
+    app.run(host=host, debug=debug, port=int(os.getenv("PORT", "5050")))

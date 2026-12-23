@@ -1,10 +1,14 @@
-{% extends "base.html" %}{% from "_form.html" import csrf %}{% block title %}Users{% endblock %}
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Users{% endblock %}
+{% block actions %}{{ ui.opener('new-user','New user') }}{% endblock %}
 {% block content %}
-<div class="card p-3" style="max-width:900px"><h5>Users and account lockout</h5>
-<p class="small text-muted">Accounts lock for 15 minutes after 5 wrong passwords. Unlocking resets the counter and is written to the audit log by a trigger.</p>
-<table class="table table-sm"><thead><tr><th>ID</th><th>Username</th><th>Role</th><th class="text-end">Failed logins</th><th>Locked until</th><th></th></tr></thead><tbody>
-{% for u in users %}<tr><td>{{ u.user_id }}</td><td>{{ u.username }}</td><td><span class="badge bg-secondary">{{ u.role }}</span></td>
-<td class="text-end">{{ u.failed_logins }}</td><td>{% if u.is_locked %}<span class="badge bg-danger">LOCKED</span> {{ u.locked_until }}{% else %}—{% endif %}</td>
-<td>{% if u.is_locked or u.failed_logins %}<form method="post" class="d-inline">{{ csrf() }}<input type="hidden" name="user_id" value="{{ u.user_id }}"><button class="btn btn-sm btn-outline-primary">Unlock</button></form>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>
+<div class="panel"><table class="table"><thead><tr><th>User</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>
+{% for u in users %}<tr><td class="fw-medium">{{ u.username }}</td><td>{{ u.role|capitalize }}</td><td>{% if u.is_locked %}<span class="tag red">Locked until {{ u.locked_until.strftime('%H:%M') }}</span>{% elif u.failed_logins %}<span class="tag amber">{{ u.failed_logins }} wrong password{{ 's' if u.failed_logins != 1 }}</span>{% else %}<span class="tag green">Active</span>{% endif %}</td>
+<td class="num">{% if u.is_locked or u.failed_logins %}<form method="post" class="d-inline">{{ csrf() }}<input type="hidden" name="user_id" value="{{ u.user_id }}"><button class="btn btn-sm btn-quiet">{{ 'Unlock' if u.is_locked else 'Reset' }}</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Five wrong passwords lock an account for 15 minutes.</p>
+{% call ui.dialog('new-user','New user','Add user',open=errors) %}{{ err(errors,'_form') }}<input type="hidden" name="action" value="create">
+  {% call ui.field(errors,'username','Username') %}<input class="form-control{{ inv(errors,'username') }}" id="f-username" name="username" value="{{ form.username or '' }}" maxlength="50" autocomplete="off" autocapitalize="none" required>{% endcall %}
+  {% call ui.field(errors,'role','Role',hint='Members take out parts and place orders. Admins also manage parts, projects and users.') %}<select class="form-select{{ inv(errors,'role') }}" id="f-role" name="role" required>{% for r in roles %}<option value="{{ r }}" {{ 'selected' if form.role == r }}>{{ r|capitalize }}</option>{% endfor %}</select>{% endcall %}
+  {% call ui.field(errors,'password','Password',hint='At least 8 characters, with a letter and a digit.') %}<input class="form-control{{ inv(errors,'password') }}" id="f-password" name="password" type="password" maxlength="128" autocomplete="new-password" required>{% endcall %}
+  {% call ui.field(errors,'confirm','Repeat password') %}<input class="form-control{{ inv(errors,'confirm') }}" id="f-confirm" name="confirm" type="password" maxlength="128" autocomplete="new-password" required>{% endcall %}
+{% endcall %}
 {% endblock %}
