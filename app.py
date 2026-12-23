@@ -288,6 +288,15 @@ def dashboard():
         greeting="Good morning" if datetime.now().hour < 12 else "Good afternoon" if datetime.now().hour < 17 else "Good evening")
 
 
+@app.route("/inventory")
+@login_required
+def inventory():
+    today, fc = date.today(), forecast_all()
+    stock = query("SELECT s.*, p.unit_price, s.on_hand * p.unit_price AS value FROM v_current_stock s "
+                  "LEFT JOIN v_component_price p USING(component_id) ORDER BY category, part_number")
+    for s in stock:
+        s["until"] = runs_out(s["on_hand"], fc[s["component_id"]]["ma_next"], today)
+    return render_template("inventory.html", stock=stock, today=today, value=sum(s["value"] or 0 for s in stock))
 
 
 # ---------------------------------------------------------------- admin: components & suppliers

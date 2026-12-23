@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}Inventory{% endblock %}
+{% block sub %}<p>Stock worth about {{ value|money }}, at each part's lowest supplier price.</p>{% endblock %}
+{% block actions %}{{ ui.export('stock') }}{% if session.role == 'ADMIN' %}<a class="btn btn-quiet" href="{{ url_for('add_component') }}">{{ ui.ico('plus') }}Add part</a>{% endif %}{% endblock %}
+{% block content %}
+<div class="panel" data-list data-views="inventory-view">
+  <div class="cap"><input class="form-control w-auto flex-grow-1" type="search" data-search placeholder="Filter by part number or name" aria-label="Filter parts">
+    {{ ui.chips(stock) }}<div class="seg view" role="group" aria-label="View"><button type="button" data-view="list" aria-pressed="true">List</button><button type="button" data-view="cabinet" aria-pressed="false">Cabinet</button></div></div>
+  <div class="cabinet" data-panel="cabinet" hidden>{% for x in stock %}{{ ui.drawer(x) }}{% endfor %}{% for _ in range(9) %}<span class="ghost"></span>{% endfor %}</div>
+  <div data-panel="list">  <table class="table"><thead><tr><th>Part</th><th class="d-none d-md-table-cell">Stock level</th><th class="num">In stock</th><th class="num d-none d-sm-table-cell">Reorder at</th><th class="num d-none d-lg-table-cell">Lasts until</th><th class="num d-none d-xl-table-cell">Value</th><th class="d-none d-sm-table-cell"></th></tr></thead><tbody>
+  {% for s in stock %}{% set low = s.on_hand <= s.reorder_level %}
+  <tr data-tags="{{ s.category }}{{ '|low' if low }}"><td>{{ ui.part(s.component_id, s.part_number, s.name, s.category) }}</td><td class="d-none d-md-table-cell">{{ ui.level(s.on_hand, s.reorder_level) }}</td>
+  <td class="num"><strong>{{ s.on_hand|n }}</strong>{% if low %}<div class="d-sm-none"><span class="tag red">Low</span></div>{% endif %}</td><td class="num d-none d-sm-table-cell muted">{{ s.reorder_level|n }}</td><td class="num d-none d-lg-table-cell nowrap">{{ ui.until(s.until, s.on_hand, today) }}</td><td class="num d-none d-xl-table-cell">{% if s.value is not none %}{{ s.value|money }}{% else %}<span class="muted">No price</span>{% endif %}</td>
+  <td class="num d-none d-sm-table-cell">{% if low %}<span class="tag red">{{ 'Out of stock' if not s.on_hand else 'Low' }}</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div><div class="empty" data-none hidden>No parts match. Try another word or choose All.</div>
+</div>
+<details class="how"><summary>How this works</summary><ul><li>Stock comes from the view <code>v_current_stock</code>, which adds up every movement.</li><li>"Lasts until" divides stock by the forecast use per day. It ignores orders on the way.</li></ul></details>
+{% endblock %}
