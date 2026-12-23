@@ -92,6 +92,13 @@ INSERT INTO LOCATION(location_id, name) VALUES (1, 'Main Store');
 
 -- Groups the OUT and IN movements of one transfer, as PURCHASE_ORDER groups a
 -- delivery. Component, quantity, date and places live in STOCK_MOVEMENT only.
+CREATE TABLE STOCK_TRANSFER (
+    transfer_id INT AUTO_INCREMENT PRIMARY KEY,
+    created_by  INT NOT NULL,
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_st_user FOREIGN KEY (created_by) REFERENCES APP_USER(user_id)
+);
+
 CREATE TABLE STOCK_MOVEMENT (
     movement_id  INT AUTO_INCREMENT PRIMARY KEY,
     component_id INT NOT NULL,
