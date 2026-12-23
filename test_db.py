@@ -366,6 +366,58 @@ def _(cur):
 
 
 # ---------------------------------------------------------------- undo & parts lists
+def app_call(cur, fn, *args, user=1, role="ADMIN"):
+    """Run one of the app's own transaction functions on this test's connection, so it is rolled back afterwards."""
+    import app as web
+    with web.app.test_request_context():
+        web.session.update(user_id=user, role=role)
+        return getattr(web, fn)(cur._connection.cursor(dictionary=True), *args)
+
+
+@test("T29", "Undo", "elec_web", "Undo restores stock, removes the issue from demand, keeps both entries, and works only once")
+def _(cur):
+    import app as web
+    def state():
+        cur.execute("SELECT COALESCE(SUM(qty),0) FROM v_demand WHERE component_id=5")
+        used = cur.fetchone()[0]
+        return on_hand(cur, 5), used
+    before = state()
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (5,'OUT',40,CURDATE(),1)")
+    mid = cur.lastrowid
+    assert on_hand(cur, 5) == before[0] - 40
+    app_call(cur, "_undo", mid)
+    assert state() == before
+    cur.execute("SELECT type, qty, status FROM STOCK_MOVEMENT WHERE movement_id=%s", (mid,))
+    assert cur.fetchone() == ("OUT", 40, "OK")
+    try:
+        app_call(cur, "_undo", mid)
+        raise AssertionError("undone twice")
+    except web.NotUndone:
+        pass
+    # the database refuses a second undo by itself, even if the app's check is skipped
+    expect_error(cur, "INSERT INTO STOCK_MOVEMENT(component_id,reverses_id,type,qty,moved_on,recorded_by) "
+                      "VALUES (5,%s,'IN',40,CURDATE(),1)", (mid,), "uq_sm_reverses")
+
+
+@test("T30", "Undo", "elec_web", "Undo is refused for other people's entries, deliveries, and stock that has been used since")
+def _(cur):
+    import app as web
+
+    def refused(movement_id, **who):
+        try:
+            app_call(cur, "_undo", movement_id, **who)
+        except web.NotUndone:
+            return True
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (5,'OUT',1,CURDATE(),1)")
+    assert refused(cur.lastrowid, user=2, role="MEMBER")
+    cur.execute("SELECT movement_id FROM STOCK_MOVEMENT WHERE po_id IS NOT NULL LIMIT 1")
+    assert refused(cur.fetchone()[0])
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (5,'IN',50,CURDATE(),1)")
+    put_in = cur.lastrowid
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,type,qty,moved_on,recorded_by) VALUES (5,'OUT',%s,CURDATE(),1)", (on_hand(cur, 5),))
+    assert refused(put_in)
+
+
 if __name__ == "__main__":
     for tid, cat, who, desc, ok, note in results:
         print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
