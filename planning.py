@@ -90,3 +90,22 @@ def reorder_suggestions():
     return out
 
 
+def alerts(today):
+    """What needs attention now, most urgent first."""
+    out = []
+    for r in query("SELECT po.po_id, s.name, po.promised_date FROM PURCHASE_ORDER po JOIN SUPPLIER s USING(supplier_id) "
+                   "WHERE po.status='OPEN' AND po.promised_date < %s ORDER BY po.promised_date", (today,)):
+        days = (today - r["promised_date"]).days
+        out.append({"kind": "Late delivery", "level": "danger", "endpoint": "po_detail", "args": {"po_id": r["po_id"]},
+                    "text": f"Order #{r['po_id']} from {r['name']} is {days} day{'s' * (days != 1)} late"})
+    for r in query("SELECT component_id, part_number, on_hand, reorder_level FROM v_low_stock ORDER BY part_number"):
+        out.append({"kind": "Low stock", "level": "warning", "endpoint": "component_detail",
+                    "args": {"component_id": r["component_id"]},
+                    "text": f"{r['part_number']}: {r['on_hand']} left, reorder level {r['reorder_level']}"})
+    for r in query("SELECT name, deadline_date FROM PROJECT WHERE deadline_date BETWEEN %s AND %s ORDER BY deadline_date",
+                   (today, today + timedelta(days=DEADLINE_ALERT_DAYS))):
+        days = (r["deadline_date"] - today).days
+        when = "today" if days == 0 else f"in {days} day{'s' * (days != 1)}"
+        out.append({"kind": "Deadline", "level": "info", "endpoint": "projects", "args": {},
+                    "text": f"{r['name']} is due {when}"})
+    return out
