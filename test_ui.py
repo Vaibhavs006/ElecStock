@@ -4,11 +4,12 @@ Run on a freshly seeded database with the app running on port 5050:
     pip install playwright && python -m playwright install chromium
     python test_ui.py            # screenshots go to screenshots/
 """
+import base64
 import os
 import sys
 from datetime import date, timedelta
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, sync_playwright
 
 BASE = os.getenv("BASE_URL", "http://127.0.0.1:5050")
 SHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screenshots")
@@ -21,10 +22,23 @@ def check(tid, kind, desc, cond, note=""):
 
 
 def login(page, user, pw):
-    page.goto(f"{BASE}/logout")
+    for _ in range(3):  # a save still in progress can finish after the logout and restore the session
+        page.goto(f"{BASE}/logout")
+        if page.locator("input[name=username]").count():
+            break
     page.fill("input[name=username]", user)
     page.fill("input[name=password]", pw)
-    page.click("button:has-text('Log in')")
+    with page.expect_navigation():
+        page.click("button:has-text('Log in')")
+
+
+def shot(page, path):
+    page.wait_for_load_state("networkidle")
+    try:
+        page.screenshot(path=path)
+    except Error:  # Chromium can refuse while it is still painting the new page
+        page.wait_for_timeout(500)
+        page.screenshot(path=path)
 
 
 def flash(page):
@@ -33,10 +47,12 @@ def flash(page):
 
 def main():
     today = date.today()
+    next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         ctx = browser.new_context(viewport={"width": 1280, "height": 820})
         page = ctx.new_page()
+        page.set_default_timeout(8000)
 
         # ---------------- security: authentication
         page.goto(f"{BASE}/")
@@ -56,7 +72,7 @@ def main():
         for _ in range(5):
             login(page, "riya", "not-riyas-password")
         login(page, "riya", "riya123")
-        page.screenshot(path=f"{SHOTS}/A_lockout.png")
+        shot(page, f"{SHOTS}/A_lockout.png")
         check("UI-04", "Security", "5 wrong passwords lock the account; the correct password is refused while locked",
               "locked for 15 minutes" in flash(page) and "/login" in page.url)
 
