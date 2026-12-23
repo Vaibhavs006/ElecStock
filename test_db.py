@@ -289,6 +289,55 @@ def _(cur):
 
 
 # ---------------------------------------------------------------- locations & transfers
+def on_hand(cur, component_id, location_id=None):
+    if location_id is None:
+        cur.execute("SELECT on_hand FROM v_current_stock WHERE component_id=%s", (component_id,))
+    else:
+        cur.execute("SELECT COALESCE(SUM(on_hand),0) FROM v_location_stock WHERE component_id=%s AND location_id=%s",
+                    (component_id, location_id))
+    return int(cur.fetchone()[0])
+
+
+def run_transfer(cur, component_id, src, dst, qty):
+    """The app's own _transfer(), run on this test's connection so that it is rolled back afterwards."""
+    import app as web
+    d = cur._connection.cursor(dictionary=True)
+    with web.app.test_request_context():
+        web.session["user_id"] = 1
+        return web._transfer(d, {"component_id": component_id, "from_id": src, "to_id": dst, "qty": qty})
+
+
+def forecast(cur, component_id, month=None):
+    cur.execute("SET @forecast_month = %s", (month,))
+    cur.callproc("sp_forecast_component", (component_id,))
+    row = [r.fetchall() for r in cur.stored_results()][0][0]
+    cur.execute("SET @forecast_month = NULL")
+    return dict(zip(("id", "month", "qty", "spike", "factor"), row))
+
+
+@test("T24", "Locations", "owner", "Transfer moves stock, keeps the total, and does not count as demand")
+def _(cur):
+    cur.execute("INSERT INTO LOCATION(name) VALUES ('Test Shelf')")
+    shelf = cur.lastrowid
+    total, main = on_hand(cur, 5), on_hand(cur, 5, 1)
+    before = forecast(cur, 5, "2026-12-01")["qty"]
+    assert run_transfer(cur, 5, 1, shelf, 100) == "OK"
+    assert (on_hand(cur, 5), on_hand(cur, 5, 1), on_hand(cur, 5, shelf)) == (total, main - 100, 100)
+    # move it into a month the December forecast averages, where real demand would raise the result
+    cur.execute("UPDATE STOCK_MOVEMENT SET moved_on='2026-11-15' WHERE component_id=5 AND transfer_id IS NOT NULL")
+    assert cur.rowcount == 2 and forecast(cur, 5, "2026-12-01")["qty"] == before
+
+
+@test("T25", "Locations", "elec_web", "Stock is checked per location: an empty shelf is refused even if the total is enough")
+def _(cur):
+    cur.execute("INSERT INTO LOCATION(name) VALUES ('Test Shelf')")
+    shelf = cur.lastrowid
+    total = on_hand(cur, 5)
+    assert total > 10 and run_transfer(cur, 5, shelf, 1, 10) == "REJECTED"
+    assert (on_hand(cur, 5), on_hand(cur, 5, shelf)) == (total, 0)
+
+
+# ---------------------------------------------------------------- forecast rules
 if __name__ == "__main__":
     for tid, cat, who, desc, ok, note in results:
         print(f"{tid:4} {'PASS' if ok else 'FAIL'}  [{cat} / {who}] {desc}" + (f"  -> {note}" if note else ""))
