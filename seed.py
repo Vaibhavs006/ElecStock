@@ -117,6 +117,8 @@ def main():
                 (comp_ids[pn], sup_ids[s], price),
             )
 
+    cur.execute("INSERT INTO LOCATION(name) VALUES ('Electronics Lab')")  # schema.sql already adds Main Store
+
     proj_ids = []
     for name, team, d in PROJECTS:
         cur.execute("INSERT INTO PROJECT(name,team,deadline_date) VALUES (%s,%s,%s)", (name, team, d))
