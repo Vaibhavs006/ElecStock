@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}What to order{% endblock %}
+{% block sub %}<p>Parts that are low, or won't cover the month or an upcoming project.</p>{% endblock %}
+{% block content %}
+{{ err(errors,'_form') }}
+{% if suggestions %}
+<form method="post" novalidate>{{ csrf() }}
+<div class="panel"><div class="table-responsive"><table class="table stack"><thead><tr><th><span class="visually-hidden">Order</span></th><th>Part</th><th class="num">In stock</th><th class="num">On order</th><th class="num">Reorder at</th><th class="num">Needed</th><th>Buy from</th><th>Quantity</th></tr></thead><tbody>
+{% for s in suggestions %}{% set f = 'qty_%d'|format(s.component_id) %}
+<tr><td><input class="form-check-input" type="checkbox" name="pick" value="{{ s.component_id }}" aria-label="Order {{ s.part_number }}" {{ 'disabled' if not s.supplier }} {{ 'checked' if s.supplier and (not errors or s.component_id|string in request.form.getlist('pick')) }}></td>
+<td>{{ ui.part(s.component_id, s.part_number, s.reason, s.category) }}</td>
+<td class="num text-end" data-label="In stock">{{ s.on_hand }}</td><td class="num text-end" data-label="On order">{{ s.on_order }}</td><td class="num text-end" data-label="Reorder at">{{ s.reorder_level }}</td><td class="num text-end" data-label="Needed">{{ s.demand }}</td>
+<td class="buy">{% if s.supplier %}<strong class="fw-medium">{{ s.supplier.name }}</strong> <span class="text-nowrap">₹{{ s.supplier.unit_price }}</span>{% for o in s.others[:1] %}<div class="muted small">over {{ o.name }}, ₹{{ o.unit_price }}{% if o.avg_delay_days and o.avg_delay_days > 0 %}, about {{ o.avg_delay_days|round|int or 1 }} day{{ 's' if o.avg_delay_days|round > 1 }} late{% endif %}</div>{% endfor %}{% else %}<a href="{{ url_for('component_detail', component_id=s.component_id) }}">Add a supplier price first</a>{% endif %}</td>
+<td class="q" data-label="Order"><input class="form-control form-control-sm qty{{ inv(errors, f) }}" type="number" inputmode="numeric" name="{{ f }}" min="1" max="100000" value="{{ request.form.get(f, s.qty) }}" aria-label="Quantity of {{ s.part_number }}">{{ err(errors, f) }}</td></tr>
+{% endfor %}</tbody></table></div>
+<div class="d-flex flex-wrap gap-3 align-items-end mt-3"><div><label class="form-label" for="promised">Expected delivery</label><input class="form-control{{ inv(errors,'promised_date') }}" id="promised" type="date" name="promised_date" min="{{ today }}" value="{{ request.form.get('promised_date', promised) }}" required>{{ err(errors,'promised_date') }}</div>
+<button class="btn btn-primary">Create purchase orders</button><span class="muted pb-2">One order per supplier</span></div></div></form>
+{% else %}<div class="panel empty">Nothing to order. Stock and open orders cover the forecast.</div>{% endif %}
+<details class="how"><summary>How this works</summary><ul><li>A part is listed when stock plus open orders is at its reorder level, or won't cover what's needed: the larger of next month's forecast and the parts lists of upcoming projects.</li><li>Quantity = needed + reorder level − (in stock + on order).</li><li>The supplier with the lowest price is chosen, after adding 2% for each day they are late on average (from the view <code>v_supplier_reliability</code>).</li></ul></details>
+{% endblock %}

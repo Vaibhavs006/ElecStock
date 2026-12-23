@@ -656,6 +656,55 @@ def stock_locations():
 
 
 # ---------------------------------------------------------------- reorder suggestions
+def _create_reorders(cur, posted):
+    """One OPEN purchase order per supplier. Returns (errors, list of new PO ids)."""
+    # only one person at a time: the next one sees these orders as "on order", so nothing is bought twice.
+    # The lock is released when the connection closes, after the commit.
+    cur.execute("SELECT GET_LOCK('elecstock_reorder', 10) AS ok")
+    if not cur.fetchone()["ok"]:
+        return {"_form": "Someone else is creating orders. Please try again."}, []
+    clean, errors = validate_reorder(posted, reorder_suggestions())
+    if errors:
+        return errors, []
+    return {}, _create_orders(cur, [(s["supplier"]["supplier_id"], s["component_id"], qty) for s, qty in clean["items"]],
+                              clean["promised_date"])
+
+
+def _create_orders(cur, lines, promised):
+    """One open order per supplier for [(supplier, component, qty)]. Returns the new order numbers."""
+    by_supplier, new = {}, []
+    for supplier_id, component_id, qty in lines:
+        by_supplier.setdefault(supplier_id, []).append((component_id, qty))
+    for supplier_id, items in by_supplier.items():
+        cur.execute("INSERT INTO PURCHASE_ORDER(supplier_id,order_date,promised_date,status) VALUES (%s,%s,%s,'OPEN')",
+                    (supplier_id, date.today(), promised))
+        new.append(cur.lastrowid)
+        cur.executemany("INSERT INTO PO_ITEM(po_id,component_id,quantity) VALUES (%s,%s,%s)",
+                        [(new[-1], c, q) for c, q in items])
+    return new
+
+
+def _order_missing(cur, project_id):
+    cur.execute("SELECT GET_LOCK('elecstock_reorder', 10) AS ok")  # see _create_reorders
+    if not cur.fetchone()["ok"]:
+        abort(400, "Someone else is creating orders. Please try again.")
+    return _create_orders(cur, [(r["supplier"]["supplier_id"], r["component_id"], r["short"])
+                                for r in project_parts(project_id) if r["short"] and r["supplier"]],
+                          date.today() + timedelta(days=7))
+
+
+@app.route("/reorder", methods=["GET", "POST"])
+@login_required
+def reorder():
+    errors = {}
+    if request.method == "POST":
+        errors, new = transaction(lambda cur: _create_reorders(cur, request.form), user_id=uid())
+        if not errors:
+            flash("Created order " + " and ".join(f"#{n}" for n in new), "success")
+            return redirect(url_for("po_detail", po_id=new[0]) if len(new) == 1 else url_for("pos"))
+        flash("Nothing was ordered yet. Please check the highlighted fields.", "danger")
+    return render_template("reorder.html", suggestions=reorder_suggestions(), errors=errors,
+                           today=date.today(), promised=date.today() + timedelta(days=7))
 
 
 # ---------------------------------------------------------------- purchase orders
