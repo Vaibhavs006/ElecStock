@@ -168,6 +168,16 @@ def validate_basket(f, component_ids, project_ids, location_ids):
     return dict(head, lines=sorted(lines.items()), raw=raw), errors
 
 
+def validate_project_part(f, component_ids):
+    e = {}
+    cid, qty = _int(f.get("component_id")), _int(f.get("quantity"))
+    if cid not in component_ids:
+        e["component_id"] = "Choose a part from the list."
+    if qty is None or not 1 <= qty <= MAX_QTY:
+        e["quantity"] = f"Quantity must be a whole number from 1 to {MAX_QTY}."
+    return {"component_id": cid, "quantity": qty}, e
+
+
 def validate_transfer(f, component_ids, location_ids):
     e = {}
     cid, src, dst, qty = (_int(f.get(k)) for k in ("component_id", "from_id", "to_id", "qty"))
@@ -192,6 +202,26 @@ def validate_location(f):
     return {"name": name}, e
 
 
+def validate_reorder(f, suggestions, today=None):
+    """Checks the ticked rows. Returns ({"promised_date", "items": [(suggestion, qty)]}, errors)."""
+    today = today or date.today()
+    e, items = {}, []
+    by_id = {s["component_id"]: s for s in suggestions if s["supplier"]}
+    for raw in f.getlist("pick"):
+        s = by_id.get(_int(raw))
+        if s is None:
+            e["_form"] = "The suggestions have changed since you opened this page. Please check them again."
+            continue
+        qty = _int(f.get(f"qty_{s['component_id']}"))
+        if qty is None or not 1 <= qty <= MAX_QTY:
+            e[f"qty_{s['component_id']}"] = f"Enter 1 to {MAX_QTY}."
+        items.append((s, qty))
+    if not items and not e:
+        e["_form"] = "Tick at least one part to order."
+    d = _date(f.get("promised_date"))
+    if d is None or d < today:
+        e["promised_date"] = "Enter an expected delivery date, today or later."
+    return {"promised_date": d, "items": items}, e
 
 def validate_po(f, supplier_ids, today=None):
     today = today or date.today()
