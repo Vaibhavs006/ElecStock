@@ -445,6 +445,69 @@ def project_detail(project_id):
 
 
 # ---------------------------------------------------------------- stock movements
+def movement_rows(where="1=1", params=(), limit=15, offset=0):
+    """Entries, newest first. `where` is always one of this file's own constants; values go in params."""
+    rows = query("SELECT m.*, c.part_number, c.category, l.name location, p.name project, usr.username, "
+                 "rv.movement_id AS undone_by FROM STOCK_MOVEMENT m "
+                 "JOIN COMPONENT c USING(component_id) JOIN LOCATION l USING(location_id) "
+                 "JOIN APP_USER usr ON usr.user_id=m.recorded_by LEFT JOIN PROJECT p USING(project_id) "
+                 "LEFT JOIN STOCK_MOVEMENT rv ON rv.reverses_id=m.movement_id "
+                 f"WHERE {where} ORDER BY m.movement_id DESC LIMIT %s OFFSET %s", tuple(params) + (limit, offset))
+    for m in rows:
+        m["can_undo"] = _undo_problem(m) is None
+    return rows
+
+
+def _undo_problem(m):
+    """Why this entry cannot be undone, or None if it can."""
+    if m["status"] != "OK":
+        return "That entry was rejected, so there is nothing to undo."
+    if m["po_id"]:
+        return "Parts from a delivery can't be undone here. Take them out instead."
+    if m["transfer_id"]:
+        return "To undo a transfer, move the parts back on the Locations page."
+    if m["reverses_id"]:
+        return "That entry is itself an undo."
+    if m.get("undone_by"):
+        return "That entry has already been undone."
+    if m["recorded_by"] != uid() and session.get("role") != "ADMIN":
+        return "Only the person who recorded an entry, or an admin, can undo it."
+    return None
+
+
+class NotUndone(Exception):
+    pass
+
+
+def _undo(cur, movement_id):
+    """Adds the opposite entry. The original is never changed, so the history stays complete."""
+    cur.execute("SELECT m.*, u.movement_id AS undone_by FROM STOCK_MOVEMENT m LEFT JOIN STOCK_MOVEMENT u "
+                "ON u.reverses_id=m.movement_id WHERE m.movement_id=%s", (movement_id,))
+    m = cur.fetchone() or abort(404)
+    if problem := _undo_problem(m):
+        raise NotUndone(problem)
+    cur.execute("INSERT INTO STOCK_MOVEMENT(component_id,project_id,location_id,reverses_id,type,qty,moved_on,recorded_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (m["component_id"], m["project_id"], m["location_id"], movement_id,
+                 "IN" if m["type"] == "OUT" else "OUT", m["qty"], date.today(), uid()))
+    cur.execute("SELECT status FROM STOCK_MOVEMENT WHERE movement_id=%s", (cur.lastrowid,))
+    if cur.fetchone()["status"] == "REJECTED":  # leaving here rolls everything back
+        raise NotUndone("Some of those parts have been used since, so this can't be undone any more.")
+
+
+@app.route("/movements/<int:movement_id>/undo", methods=["POST"])
+@login_required
+def undo_movement(movement_id):
+    try:
+        transaction(lambda cur: _undo(cur, movement_id), user_id=uid())
+        flash("Undone. The stock is back to what it was.", "success")
+    except NotUndone as e:
+        flash(str(e), "danger")
+    except mysql.connector.IntegrityError as e:
+        flash(db_error_message(e)[1], "danger")
+    return redirect(safe_next(request.form.get("next")))
+
+
 @app.route("/movements", methods=["GET", "POST"])
 @login_required
 def movements():
