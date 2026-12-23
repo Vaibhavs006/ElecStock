@@ -154,6 +154,16 @@ FROM COMPONENT c
 LEFT JOIN STOCK_MOVEMENT m ON m.component_id = c.component_id
 GROUP BY c.component_id, c.part_number, c.name, c.category, c.reorder_level;
 
+CREATE VIEW v_location_stock AS
+SELECT m.location_id, l.name AS location, m.component_id, c.part_number,
+       COALESCE(SUM(CASE WHEN m.status='OK' AND m.type='IN'  THEN m.qty END),0)
+     - COALESCE(SUM(CASE WHEN m.status='OK' AND m.type='OUT' THEN m.qty END),0) AS on_hand
+FROM STOCK_MOVEMENT m
+JOIN LOCATION  l ON l.location_id  = m.location_id
+JOIN COMPONENT c ON c.component_id = m.component_id
+GROUP BY m.location_id, l.name, m.component_id, c.part_number;
+
+-- Real use of parts: issues that were accepted, are not transfers, and were not undone.
 CREATE VIEW v_low_stock AS
 SELECT * FROM v_current_stock WHERE on_hand <= reorder_level;
 
