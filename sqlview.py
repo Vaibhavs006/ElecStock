@@ -153,3 +153,39 @@ class MongoTrace(monitoring.CommandListener):
 
 
 # ------------------------------------------------------------------ turning it into something readable
+BREAK = r"(?:LEFT JOIN|INNER JOIN|JOIN|FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|VALUES|SET|ON DUPLICATE KEY UPDATE)"
+KEYWORDS = (r"SELECT|INSERT|INTO|UPDATE|DELETE|FROM|WHERE|LEFT|INNER|JOIN|ON|USING|GROUP|ORDER|BY|HAVING|LIMIT|OFFSET|VALUES|SET|AS|AND|OR|NOT|"
+            r"NULL|IS|IN|LIKE|BETWEEN|EXISTS|CASE|WHEN|THEN|ELSE|END|DISTINCT|DUPLICATE|KEY|CALL|COMMIT|ROLLBACK|SAVEPOINT|TO|FOR|SHARE|"
+            r"CREATE|VIEW|TRIGGER|PROCEDURE|BEFORE|AFTER|EACH|ROW|BEGIN|DECLARE|IF|INT|DATE|DECIMAL|BOOLEAN|DEFAULT|WITH|RECURSIVE|UNION|ALL|"
+            r"OVER|PARTITION|WINDOW|ROWS|PRECEDING|INTERVAL|DAY|MONTH|MINUTE|DESC|ASC|TRUE|FALSE|CROSS|INOUT|OUT")
+TOKEN = re.compile(rf"(?P<com>--[^\n]*)|(?P<str>'[^']*')|(?P<par>%s)|(?P<fn>\b(?:SUM|COUNT|AVG|MIN|MAX|COALESCE|ROUND|DATEDIFF|DATE_ADD|DATE_SUB|"
+                   rf"LAST_DAY|DATE_FORMAT|CURDATE|NOW|YEAR|MONTH|CONCAT|LEAST|GREATEST|ROW_NUMBER|ABS|CAST|GET_LOCK)(?=\())|"
+                   rf"(?P<obj>\b(?:v_\w+|sp_\w+|trg_\w+|[A-Z]+_[A-Z_]+|COMPONENT|SUPPLIER|PROJECT|FORECAST|LOCATION)\b)|(?P<kw>\b(?:{KEYWORDS})\b)")
+
+
+def layout(sql):
+    """Puts each main clause on its own line; brackets are left alone."""
+    sql, out, depth, i = " ".join(sql.split()), "", 0, 0
+    while i < len(sql):
+        ch = sql[i]
+        depth += (ch == "(") - (ch == ")")
+        m = re.match(rf" ({BREAK})\b", sql[i:]) if ch == " " and depth == 0 else None
+        if m and not sql.startswith(("SET ", "DELETE ")) and not (m[1] == "UPDATE"):
+            out += "\n" + m[1]
+            i += m.end()
+        else:
+            out += ch
+            i += 1
+    return out
+
+
+def colour(sql):
+    out, at = [], 0
+    for m in TOKEN.finditer(sql):
+        out.append(escape(sql[at:m.start()]))
+        out.append(Markup('<i class="{}">{}</i>').format(m.lastgroup, m[0]))
+        at = m.end()
+    return Markup("").join(out + [escape(sql[at:])])
+
+
+# What each piece of database code is for, in one sentence.
