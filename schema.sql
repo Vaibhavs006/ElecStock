@@ -274,6 +274,14 @@ BEGIN
     VALUES ('SUPPLIER', NEW.supplier_id, CONCAT('INSERT ',NEW.name), @app_user_id);
 END$$
 
+CREATE TRIGGER trg_location_after_insert
+AFTER INSERT ON LOCATION
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('LOCATION', NEW.location_id, CONCAT('INSERT ',NEW.name), @app_user_id);
+END$$
+
 CREATE TRIGGER trg_price_after_insert
 AFTER INSERT ON COMPONENT_SUPPLIER
 FOR EACH ROW
