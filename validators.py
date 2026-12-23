@@ -148,6 +148,30 @@ def validate_user(f):
         e["moved_on"] = "Movement date is too far in the past."
     return {"component_id": cid, "project_id": pid, "type": mtype, "qty": qty, "moved_on": d}, e
 
+def validate_transfer(f, component_ids, location_ids):
+    e = {}
+    cid, src, dst, qty = (_int(f.get(k)) for k in ("component_id", "from_id", "to_id", "qty"))
+    if cid not in component_ids:
+        e["component_id"] = "Choose a part."
+    if src not in location_ids:
+        e["from_id"] = "Choose a location from the list."
+    if dst not in location_ids:
+        e["to_id"] = "Choose a location from the list."
+    elif dst == src:
+        e["to_id"] = "Choose a different location to move the parts to."
+    if qty is None or not 1 <= qty <= MAX_QTY:
+        e["qty"] = f"Quantity must be a whole number from 1 to {MAX_QTY}."
+    return {"component_id": cid, "from_id": src, "to_id": dst, "qty": qty}, e
+
+
+def validate_location(f):
+    name = " ".join(f.get("name", "").split())
+    e = {}
+    if not 2 <= len(name) <= 80 or not RE_NAME.match(name):
+        e["name"] = "Name must be 2–80 characters (letters, digits, spaces, . , & -)."
+    return {"name": name}, e
+
+
 
 def validate_po(f, supplier_ids, today=None):
     today = today or date.today()
