@@ -272,9 +272,66 @@ def main():
         check("UI-28", "Forecast", "A deadline next month raises every forecast by the learned factor",
               "deadline is close" in page.locator(".head").inner_text() and "learned from past deadline" in page.content())
 
+        # ---------------- locations & transfers
+        def transfer(src, dst, qty):
+            page.goto(f"{BASE}/locations")
+            page.select_option("select[name=component_id]", label="RES-10K-0805")
+            page.select_option("select[name=from_id]", label=src)
+            page.select_option("select[name=to_id]", label=dst)
+            page.fill("input[name=qty]", str(qty))
+            page.click("button:text-is('Transfer')")
+            return flash(page) + " ".join(page.locator(".invalid-feedback").all_inner_texts())
+        cells = lambda: [int(x.replace(",", "")) for x in page.locator("tr:has-text('RES-10K-0805') td.text-end").all_inner_texts()[:3]]
+        page.goto(f"{BASE}/locations")
+        main0, lab0, total0 = cells()
+        same = transfer("Main Store", "Main Store", 5)
+        moved = transfer("Main Store", "Electronics Lab", 200)
+        after = cells()
+        refused = transfer("Electronics Lab", "Main Store", 201)
+        check("UI-29", "Locations", "Transfer: same place refused, 200 moved with the total unchanged, 201 back REJECTED",
+              "different location" in same and "Moved 200" in moved and after == [main0 - 200, lab0 + 200, total0]
+              and "only 200" in refused and cells() == after, f"{same} | {moved} | {after} | {refused}")
+        page.click("button:has-text('New location')")
+        page.fill("input[name=name]", "main store")
+        page.click("button:has-text('Add location')")
+        check("UI-30", "Locations", "Duplicate location name is refused with a plain message",
+              "already exists" in page.locator(".invalid-feedback").inner_text())
+
+        # ---------------- alerts & reorder
         page.goto(f"{BASE}/")
-        check("UI-22", "Front end", "Dashboard highlights low-stock components",
-              page.locator("span.badge:has-text('LOW')").count() >= 3)
+        box = page.locator("#alerts").inner_text()
+        check("UI-31", "Alerts", "Dashboard lists late deliveries and low stock; the menu shows the count",
+              "days late" in box and "LED-RED-5MM: 150 left" in box
+              and page.locator("a:has-text('Alerts') .badge").inner_text() == str(page.locator("#alerts .py-1").count()), box)
+        page.goto(f"{BASE}/reorder")
+        n = page.locator("input[name=pick]").count()
+        row = page.locator("tr:has-text('LED-RED-5MM')")
+        nums = [int(x) for x in row.locator("td.text-end").all_inner_texts()]
+        qty = int(row.locator("input[type=number]").input_value())
+        formula = qty == nums[3] + nums[2] - nums[0] - nums[1]
+        row.locator("input[type=number]").fill("0")
+        page.click("button:has-text('Create purchase orders')")
+        bad = page.locator(".invalid-feedback").count() == 1
+        page.locator("tr:has-text('LED-RED-5MM') input[type=number]").fill(str(qty))
+        page.click("button:has-text('Create purchase orders')")
+        made = flash(page)
+        order_no = page.url.rsplit("/", 1)[-1]
+        page.goto(f"{BASE}/reorder")
+        check("UI-32", "Reorder", "Suggested quantity follows the formula, zero refused, orders created, nothing is suggested twice",
+              n >= 2 and formula and bad and "Created order #" in made and page.locator("input[name=pick]:not([disabled])").count() == 0,
+              f"{n} {nums} {qty} {bad} {made}")
+
+        if order_no.isdigit():  # one supplier, so the new order opened by itself
+            page.goto(f"{BASE}/pos/{order_no}")
+        else:
+            page.goto(f"{BASE}/pos?show=open")
+            page.locator("tbody a").first.click()
+        page.click("button:has-text('Cancel order')")
+        cancelled = "cancelled" in flash(page)
+        page.goto(f"{BASE}/reorder")
+        check("UI-35", "Orders", "Cancelling an open order puts its parts back on the list to order",
+              cancelled and page.locator("input[name=pick]:not([disabled])").count() >= 1)
+
 
         # ---------------- system: unlock + audit
         login(page, "admin", "admin123")
