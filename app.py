@@ -52,23 +52,32 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 
 @app.before_request
 def check_csrf():
+    if request.endpoint == "component_photo":
+        request.max_content_length = MAX_UPLOAD
     if request.method == "POST":
         sent = request.form.get("csrf_token", "")
         if not sent or not secrets.compare_digest(sent, session.get("csrf", "")):
-            abort(400, "Missing or invalid CSRF token")
+            abort(400, "This page was open too long. Go back, reload it and try again.")
 
 
 @app.after_request
 def security_headers(resp):
     resp.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-        "style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; frame-ancestors 'none'")
+        "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; "
+        "style-src 'self' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; frame-ancestors 'none'")
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers["X-Robots-Tag"] = "noindex"
     if "user_id" in session:
-        resp.headers["Cache-Control"] = "no-store"
+        resp.headers.setdefault("Cache-Control", "no-store")
     return resp
+
+
+# ---------------------------------------------------------------- "Show the SQL"
+_last_save = {}  # what the previous form did, kept until the page it redirects to has shown it
+
+
 
 
 def safe_next(target):
