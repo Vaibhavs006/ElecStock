@@ -152,3 +152,27 @@
     });
   }
 
+  // ---- charts
+  if (window.Chart) {
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    Object.assign(Chart.defaults, { color: css("--muted"), maintainAspectRatio: false, animation: false });
+    Chart.defaults.font.family = css("--bs-body-font-family"); Chart.defaults.font.size = 13;
+    const scales = { x: { grid: { display: false }, border: { color: css("--line") } },
+      y: { beginAtZero: true, grid: { color: "#edf1ef" }, border: { display: false }, ticks: { maxTicksLimit: 6 } } };
+    const u = data("usage-data");
+    if (u) new Chart($("#usage"), { type: "bar",
+      data: { labels: u.labels, datasets: [{ label: "Taken out", data: u.values, backgroundColor: css("--green"), borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 30 }] },
+      options: { plugins: { legend: { display: false } }, scales } });
+    const f = data("forecast-data");
+    if (f) {
+      const line = (label, values, color, dash) => ({ label, data: values, borderColor: color, backgroundColor: color, borderWidth: 2, borderDash: dash, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 14 });
+      new Chart($("#fc"), { type: "line",
+        data: { labels: f.labels, datasets: [
+          { ...line("Actual use", f.actual, css("--ink")), pointRadius: f.spikes.map(s => s ? 6 : 3), pointBackgroundColor: f.spikes.map(s => s ? css("--copper") : css("--ink")) },
+          line("Moving average", f.ma, css("--blue"), [7, 4]), line("Smoothing", f.es, css("--green"), [2, 3])] },
+        options: { interaction: { mode: "index", intersect: false }, scales,
+          plugins: { legend: { position: "bottom", labels: { usePointStyle: true, pointStyle: "line", boxWidth: 30 } },
+            tooltip: { callbacks: { footer: i => f.spikes[i[0].dataIndex] ? "Deadline month" : "" } } } } });
+    }
+  }
+})();
