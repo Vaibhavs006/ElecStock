@@ -113,9 +113,9 @@ def main():
         page.fill("input[name=part_number]", "r1")
         page.fill("input[name=name]", "x")
         page.fill("input[name=reorder_level]", "-5")
-        page.click("button:has-text('Add component')")
+        page.click("button:has-text('Add part')")
         n_err = page.locator(".invalid-feedback").count()
-        page.screenshot(path=f"{SHOTS}/C_component_validation.png")
+        shot(page, f"{SHOTS}/C_component_validation.png")
         check("UI-11", "Validation", "Component form shows all 4 field errors in one pass and keeps the values",
               n_err == 4 and page.input_value("input[name=name]") == "x", f"{n_err} errors")
 
@@ -123,8 +123,8 @@ def main():
         page.fill("input[name=name]", "Duplicate resistor")
         page.select_option("select[name=category]", "Resistor")
         page.fill("input[name=reorder_level]", "10")
-        page.click("button:has-text('Add component')")
-        page.screenshot(path=f"{SHOTS}/D_duplicate_part.png")
+        page.click("button:has-text('Add part')")
+        shot(page, f"{SHOTS}/D_duplicate_part.png")
         check("UI-12", "Validation", "Duplicate part number is caught by the UNIQUE constraint and shown as a plain message",
               "already exists" in page.locator(".invalid-feedback").inner_text())
 
@@ -132,11 +132,12 @@ def main():
         page.fill("input[name=name]", "1N4007 Rectifier Diode")
         page.select_option("select[name=category]", "Other")
         page.fill("input[name=reorder_level]", "50")
-        page.click("button:has-text('Add component')")
-        check("UI-13", "Validation", "Valid component is saved and listed on the dashboard",
-              "DIODE-1N4007 added" in flash(page) and page.locator("text=DIODE-1N4007").count() > 0)
+        page.click("button:has-text('Add part')")
+        check("UI-13", "Validation", "Valid component is saved and its page opens",
+              "DIODE-1N4007 added" in flash(page) and "DIODE-1N4007" in page.locator("h1").inner_text())
 
         page.goto(f"{BASE}/suppliers")
+        page.click("button:has-text('New supplier')")
         page.fill("input[name=name]", "Mouser Electronics")
         page.fill("input[name=phone]", "12ab")
         page.fill("input[name=email]", "sales@mouser")
@@ -151,34 +152,37 @@ def main():
         # ---------------- validation & integrity: stock movements
         login(page, "member", "member123")
         page.goto(f"{BASE}/movements")
+        page.select_option("select[name=component_id]", "12")
         page.fill("input[name=qty]", "0")
         page.fill("input[name=moved_on]", (today + timedelta(days=3)).isoformat())
-        page.click("button:has-text('Record')")
+        page.click("button:text-is('Record')")
         e = page.locator(".invalid-feedback").all_inner_texts()
         check("UI-15", "Validation", "Movement with quantity 0 and a future date shows both errors",
               len(e) == 2 and any("future" in x for x in e), str(e))
 
         page.select_option("select[name=component_id]", "12")  # IC-ESP32-WROOM
-        page.select_option("select[name=type]", "OUT")
+        page.click("label[for=type-OUT]")
         page.fill("input[name=qty]", "500")
         page.fill("input[name=moved_on]", today.isoformat())
-        page.click("button:has-text('Record')")
-        page.screenshot(path=f"{SHOTS}/B_rejected.png")
+        page.click("button:text-is('Record')")
+        shot(page, f"{SHOTS}/B_rejected.png")
         check("UI-16", "Integrity", "Over-issue (500 > on hand) is shown as REJECTED by the trigger",
-              "REJECTED by trigger" in page.locator(".alert-danger").inner_text())
+              "REJECTED" in page.locator(".alert-danger").inner_text() and "Main Store has 12" in page.locator(".alert-danger").inner_text())
 
+        page.goto(f"{BASE}/movements")
         page.select_option("select[name=component_id]", "1")  # RES-10K-0805
         page.fill("input[name=qty]", "10")
-        page.click("button:has-text('Record')")
+        page.click("button:text-is('Record')")
         check("UI-17", "Integrity", "Valid OUT is recorded with status OK and stock reduced",
-              "recorded: OUT 10" in page.locator(".alert-success").inner_text())
+              "Took out 10" in page.locator(".alert-success").inner_text())
 
         # ---------------- purchase orders
         page.goto(f"{BASE}/pos")
+        page.click("button:has-text('New order')")
         page.fill("input[name=order_date]", today.isoformat())
         page.fill("input[name=promised_date]", (today - timedelta(days=2)).isoformat())
         page.click("button:has-text('Create')")
-        page.screenshot(path=f"{SHOTS}/E_po_validation.png")
+        shot(page, f"{SHOTS}/E_po_validation.png")
         check("UI-18", "Validation", "PO with promised date before order date is refused",
               "cannot be before the order date" in page.locator(".invalid-feedback").inner_text())
 
@@ -189,22 +193,30 @@ def main():
         no_items = "at least one item" in page.locator(".invalid-feedback").inner_text()
         page.select_option("select[name=component_id]", "12")
         page.fill("input[name=quantity]", "40")
-        page.click("button:has-text('Add item')")
+        page.click("button:has-text('Add to order')")
         page.click("button:has-text('Mark delivered')")
-        delivered = "marked delivered" in flash(page)
+        delivered = "now in stock" in flash(page)
         page.goto(f"{BASE}/components/12")
         check("UI-19", "Workflow", "PO cycle: delivery refused with no items; add item, deliver → IN movement booked",
               "/pos/" in po_url and no_items and delivered and page.locator("td:has-text('IN')").count() > 0)
 
         page.goto(f"{BASE}/search?q=motor")
-        hits = page.locator("text=result(s)").inner_text()
+        hits = page.locator(".head p").inner_text()
         check("UI-20", "Front end", "Datasheet search 'motor' returns ranked MongoDB results joined to stock",
               hits.startswith("4 result"), hits)
 
         page.goto(f"{BASE}/forecast")
-        page.click("button:has-text('Run sp_forecast_component')")
-        check("UI-21", "Front end", "Forecast page runs the stored procedure and shows the seasonal flag",
-              "executed" in flash(page) and page.locator("text=SEASONAL").count() > 0)
+        page.click("button:has-text('Save forecast')")
+        check("UI-21", "Front end", "Forecast page runs the stored procedure for the month after the latest movement",
+              "Forecast saved" in flash(page) and page.locator("td small", has_text=next_month.strftime("%b %y")).count() >= 18)
+
+        page.goto(f"{BASE}/inventory")
+        page.click("button:has-text('Running low')")
+        low_rows = page.locator("tbody tr:visible").count()
+        page.click("button:has-text('All')")
+        page.fill("[data-search]", "resistor")
+        check("UI-22", "Front end", "Inventory: the low filter shows only low parts, and typing filters by name",
+              low_rows == page.locator("tr[data-tags*=low]").count() >= 2 and page.locator("tbody tr:visible").count() == 4)
 
         page.goto(f"{BASE}/")
         check("UI-22", "Front end", "Dashboard highlights low-stock components",
