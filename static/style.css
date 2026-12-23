@@ -207,3 +207,21 @@ h1 .fs-6 { letter-spacing:normal; }
 @media (max-width:575.98px) { .cabinet { grid-template-columns:repeat(2,1fr); } .cabinet .ghost:nth-of-type(n+3) { display:none; } .drawer { min-height:88px; } .drawer .plate { font-size:.715rem; } .slim .part small { display:none; } .slim .rm { padding:4px 8px; } }
 @media (max-width:575.98px) { .slim .part b { font-size:.8rem; } .slim > tbody td { padding-left:.22rem; padding-right:.22rem; } .slim .tag { padding:2px 7px; font-size:.75rem; } .slim .rm { padding:3px 5px; } }
 
+/* ================= Show the SQL ================= */
+.sqlbtn .dot { width:28px; height:16px; border-radius:99px; background:#c3cfc9; position:relative; flex:none; } .sqlbtn .dot::after { content:""; position:absolute; left:2px; top:2px; width:12px; height:12px; border-radius:50%; background:#fff; transition:transform .15s; }
+.sqlbtn[aria-checked=true] .dot { background:var(--green); } .sqlbtn[aria-checked=true] .dot::after { transform:translateX(12px); }
+.sql { background:var(--board); color:var(--board-ink); border-radius:16px; padding:20px 22px; margin-top:26px; scroll-margin-top:84px; }
+.sql .cap { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:baseline; } .sql h2 { color:#fff; font-size:1.2rem; margin-right:auto; } .sql h3 { color:#f0a35e; font-size:.95rem; font-weight:500; margin:20px 0 10px; } .sql hr { border-color:#3b6b5d; margin:24px 0 0; }
+.qbox { background:#0a241d; border-radius:10px; padding:12px 14px; margin-bottom:9px; } .qbox.q-mongo { background:#0c2b1a; }
+.sql pre { margin:0; font-family:var(--mono); font-size:.83rem; line-height:1.6; color:#dbe9e3; white-space:pre-wrap; overflow-wrap:anywhere; } .sql pre i { font-style:normal; }
+.sql .kw { color:#8fd0b5; font-weight:500; } .sql .str { color:#f3c48f; } .sql .par { color:#0a241d; background:#f0a35e; border-radius:3px; padding:0 3px; } .sql .fn { color:#9cc4ff; } .sql .obj { color:#fff; } .sql pre .obj { font-weight:500; } .sql .com { color:#84a598; }
+.vals { display:flex; flex-wrap:wrap; gap:5px 6px; margin-top:9px; font-size:.8rem; align-items:center; } .vals span { color:var(--board-dim); } .vals code { background:#17453a; color:#ffdcb8; padding:1px 7px; border-radius:5px; overflow-wrap:anywhere; }
+.qbox .meta { display:flex; flex-wrap:wrap; gap:5px 12px; margin-top:8px; font-size:.8rem; color:var(--board-dim); align-items:center; }
+details.obj { background:#0a241d; border-radius:10px; margin-bottom:7px; } details.obj summary { cursor:pointer; padding:10px 14px; } details.obj pre { padding:4px 14px 14px; } details.obj .qbox { margin:0; border-top:1px solid #17453a; border-radius:0; }
+.sql :focus-visible { outline-color:#f0a35e; }
+@media (max-width:575.98px) { .sql { padding:16px 14px; margin-left:-6px; margin-right:-6px; } .top { gap:7px; } .sqlbtn { padding-left:9px; padding-right:9px; } }
+.ideas { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr)); gap:8px; } .ideas li { background:#17453a; border-radius:10px; padding:10px 13px; font-size:.86rem; line-height:1.4; } .ideas b { display:block; color:#fff; font-weight:600; font-size:.95rem; }
+.tx { border:1px solid #c98a55; border-radius:14px; padding:12px; margin:12px 0; } .tx-t { color:#f0a35e; font-weight:600; margin:0 2px 10px; display:flex; flex-wrap:wrap; gap:2px 12px; align-items:baseline; } .tx-t span { color:var(--board-ink); font-weight:400; font-size:.86rem; } .tx > .qbox:last-child { margin-bottom:0; }
+.sql .obj summary small { display:block; color:var(--board-ink); font-size:.86rem; margin:5px 0 0 17px; }
+.sqljump { position:fixed; right:max(20px,env(safe-area-inset-right)); bottom:max(20px,env(safe-area-inset-bottom)); z-index:25; background:var(--board); color:#fff; border-radius:99px; padding:11px 18px; font-weight:600; text-decoration:none; box-shadow:0 8px 24px -6px rgba(14,47,38,.6); } .sqljump:hover { color:#fff; background:var(--board-2); } .sqljump b { color:#0a241d; background:#f0a35e; border-radius:99px; padding:1px 8px; margin-left:5px; font-size:.85rem; } .sqljump.away { opacity:0; pointer-events:none; visibility:hidden; }
+@media print { .sqljump { display:none; } }
