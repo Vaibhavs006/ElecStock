@@ -129,6 +129,7 @@ CREATE TABLE FORECAST (
     forecast_month    DATE NOT NULL,           -- first day of the month
     predicted_qty     DECIMAL(10,2) NOT NULL,
     is_seasonal_spike BOOLEAN NOT NULL DEFAULT FALSE,
+    seasonal_factor   DECIMAL(4,2) NOT NULL DEFAULT 1.00,
     PRIMARY KEY (component_id, forecast_month),
     CONSTRAINT fk_fc_component FOREIGN KEY (component_id) REFERENCES COMPONENT(component_id) ON DELETE CASCADE
 );
@@ -350,48 +351,82 @@ END$$
 -- ---------------------------------------------------------------------
 CREATE PROCEDURE sp_forecast_component(IN p_component_id INT)
 BEGIN
+    DECLARE v_first_month  DATE;
     DECLARE v_last_month   DATE;
     DECLARE v_target_month DATE;
     DECLARE v_avg          DECIMAL(10,2);
     DECLARE v_spike        BOOLEAN DEFAULT FALSE;
-    DECLARE c_factor       DECIMAL(4,2) DEFAULT 1.30;
+    DECLARE v_past_months  INT DEFAULT 0;
+    DECLARE v_median       DECIMAL(12,4);
+    DECLARE v_factor       DECIMAL(4,2) DEFAULT 1.00;
 
-    -- latest month in the data set (global, so every component forecasts the same month)
-    SELECT DATE_FORMAT(MAX(moved_on), '%Y-%m-01') INTO v_last_month FROM STOCK_MOVEMENT;
-    IF v_last_month IS NULL THEN
-        SET v_last_month = DATE_FORMAT(CURDATE(), '%Y-%m-01');
+    SELECT DATE_FORMAT(MIN(moved_on), '%Y-%m-01'),
+           DATE_ADD(DATE_FORMAT(MAX(moved_on), '%Y-%m-01'), INTERVAL 1 MONTH)
+      INTO v_first_month, v_target_month FROM STOCK_MOVEMENT;
+    IF v_target_month IS NULL THEN
+        SET v_target_month = DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH);
     END IF;
-    SET v_target_month = DATE_ADD(v_last_month, INTERVAL 1 MONTH);
 
     -- optional override: SET @forecast_month = '2026-07-01' before CALL to forecast/backtest any month
     IF @forecast_month IS NOT NULL THEN
         SET v_target_month = DATE_FORMAT(@forecast_month, '%Y-%m-01');
-        SET v_last_month   = DATE_SUB(v_target_month, INTERVAL 1 MONTH);
     END IF;
 
-    -- average OUT over the 3 full months ending at v_last_month (missing months count as 0)
-    SELECT COALESCE(SUM(qty),0) / 3 INTO v_avg
-      FROM STOCK_MOVEMENT
-     WHERE component_id = p_component_id
-       AND type = 'OUT' AND status = 'OK'
-       AND moved_on >= DATE_SUB(v_last_month, INTERVAL 2 MONTH)
-       AND moved_on <  v_target_month;
+    -- last month to average: the one before the target, or last calendar month if that is still running
+    SET v_last_month = LEAST(DATE_SUB(v_target_month, INTERVAL 1 MONTH),
+                             DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH));
 
-    -- seasonal: any project deadline within 14 days of the target month window
+    -- missing months count as 0
+    SELECT COALESCE(SUM(qty),0) / 3 INTO v_avg
+      FROM v_demand
+     WHERE component_id = p_component_id
+       AND moved_on >= DATE_SUB(v_last_month, INTERVAL 2 MONTH)
+       AND moved_on <  DATE_ADD(v_last_month, INTERVAL 1 MONTH);
+
     IF EXISTS (SELECT 1 FROM PROJECT
-                WHERE deadline_date BETWEEN DATE_SUB(v_target_month, INTERVAL 14 DAY)
+                WHERE deadline_date BETWEEN v_target_month
                                         AND DATE_ADD(LAST_DAY(v_target_month), INTERVAL 14 DAY)) THEN
         SET v_spike = TRUE;
-        SET v_avg = v_avg * c_factor;
+
+        WITH RECURSIVE months AS (
+            SELECT v_first_month AS m
+            UNION ALL
+            SELECT DATE_ADD(m, INTERVAL 1 MONTH) FROM months WHERE m < v_last_month
+        ), used AS (
+            SELECT component_id, CAST(DATE_FORMAT(moved_on, '%Y-%m-01') AS DATE) AS m, SUM(qty) AS q
+              FROM v_demand
+             GROUP BY component_id, CAST(DATE_FORMAT(moved_on, '%Y-%m-01') AS DATE)
+        ), based AS (
+            SELECT c.component_id, months.m, COALESCE(used.q, 0) AS q,
+                   AVG(COALESCE(used.q, 0)) OVER w AS base, COUNT(*) OVER w AS n_before
+              FROM COMPONENT c CROSS JOIN months
+              LEFT JOIN used ON used.component_id = c.component_id AND used.m = months.m
+            WINDOW w AS (PARTITION BY c.component_id ORDER BY months.m ROWS BETWEEN 3 PRECEDING AND 1 PRECEDING)
+        ), ratios AS (
+            SELECT b.m, b.q / b.base AS r
+              FROM based b
+             WHERE b.n_before = 3 AND b.base > 0
+               AND EXISTS (SELECT 1 FROM PROJECT p
+                            WHERE p.deadline_date BETWEEN b.m AND DATE_ADD(LAST_DAY(b.m), INTERVAL 14 DAY))
+        ), ranked AS (
+            SELECT r, ROW_NUMBER() OVER (ORDER BY r) AS pos, COUNT(*) OVER () AS n FROM ratios
+        )
+        SELECT (SELECT COUNT(DISTINCT m) FROM ratios),
+               (SELECT AVG(r) FROM ranked WHERE pos IN (FLOOR((n + 1) / 2), CEIL((n + 1) / 2)))
+          INTO v_past_months, v_median;
+
+        SET v_factor = IF(v_past_months >= 2, LEAST(3.00, GREATEST(1.00, v_median)), 1.30);
+        SET v_avg = v_avg * v_factor;
     END IF;
 
-    INSERT INTO FORECAST(component_id, forecast_month, predicted_qty, is_seasonal_spike)
-    VALUES (p_component_id, v_target_month, v_avg, v_spike)
+    INSERT INTO FORECAST(component_id, forecast_month, predicted_qty, is_seasonal_spike, seasonal_factor)
+    VALUES (p_component_id, v_target_month, v_avg, v_spike, v_factor)
     ON DUPLICATE KEY UPDATE predicted_qty = VALUES(predicted_qty),
-                            is_seasonal_spike = VALUES(is_seasonal_spike);
+                            is_seasonal_spike = VALUES(is_seasonal_spike),
+                            seasonal_factor = VALUES(seasonal_factor);
 
     SELECT p_component_id AS component_id, v_target_month AS forecast_month,
-           v_avg AS predicted_qty, v_spike AS is_seasonal_spike;
+           v_avg AS predicted_qty, v_spike AS is_seasonal_spike, v_factor AS seasonal_factor;
 END$$
 
 DELIMITER ;
