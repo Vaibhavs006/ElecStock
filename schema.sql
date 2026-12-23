@@ -346,6 +346,33 @@ BEGIN
             CONCAT('UPDATE ',NEW.name,' deadline ',OLD.deadline_date,'->',NEW.deadline_date), @app_user_id);
 END$$
 
+CREATE TRIGGER trg_project_part_after_insert
+AFTER INSERT ON PROJECT_PART
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PROJECT_PART', CONCAT(NEW.project_id,'/',NEW.component_id),
+            CONCAT('INSERT project=',NEW.project_id,' comp=',NEW.component_id,' qty=',NEW.quantity), @app_user_id);
+END$$
+
+CREATE TRIGGER trg_project_part_after_update
+AFTER UPDATE ON PROJECT_PART
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PROJECT_PART', CONCAT(NEW.project_id,'/',NEW.component_id),
+            CONCAT('UPDATE project=',NEW.project_id,' comp=',NEW.component_id,' qty ',OLD.quantity,'->',NEW.quantity), @app_user_id);
+END$$
+
+CREATE TRIGGER trg_project_part_after_delete
+AFTER DELETE ON PROJECT_PART
+FOR EACH ROW
+BEGIN
+    INSERT INTO AUDIT_LOG(table_name,row_id,action,changed_by)
+    VALUES ('PROJECT_PART', CONCAT(OLD.project_id,'/',OLD.component_id),
+            CONCAT('DELETE project=',OLD.project_id,' comp=',OLD.component_id,' qty=',OLD.quantity), @app_user_id);
+END$$
+
 CREATE TRIGGER trg_user_after_insert
 AFTER INSERT ON APP_USER
 FOR EACH ROW
