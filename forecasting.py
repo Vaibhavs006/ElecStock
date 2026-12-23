@@ -1,34 +1,22 @@
-"""Demand forecasting: 3-month moving average, simple exponential smoothing,
-and a walk-forward MAE backtest comparing both against actual usage.
+"""Demand forecasting: 3-month moving average (MA), simple exponential smoothing
+(ES), and a walk-forward MAE backtest comparing both against actual usage.
 
-The moving average for the *next* month is also computed in MySQL by
-sp_forecast_component; this module gives the Python-side comparison.
+The MA forecast is also computed in MySQL by sp_forecast_component. Both follow
+the same rules (test_db.py checks that they agree):
+  * only complete months are used; the current month is still being used up
+  * transfers and undone issues are not demand (view v_demand)
+  * a month is seasonal if a deadline falls in it, or up to 14 days after it ends
+  * the seasonal factor is learned from past seasonal months
 """
-from datetime import date
+from datetime import date, timedelta
+from statistics import median
 
 from db import query
 
-SEASONAL_FACTOR = 1.3
+DEFAULT_FACTOR = 1.3    # used until MIN_SEASONAL_MONTHS past seasonal months exist
+MIN_SEASONAL_MONTHS = 2
+FACTOR_RANGE = (1.0, 3.0)
 ALPHA = 0.5
-
-
-def monthly_usage(component_id):
-    """List of (month_date, qty) for every month in the data range, zero-filled."""
-    rows = query(
-        "SELECT DATE_FORMAT(moved_on,'%Y-%m-01') AS m, SUM(qty) AS q FROM STOCK_MOVEMENT "
-        "WHERE component_id=%s AND type='OUT' AND status='OK' GROUP BY m ORDER BY m",
-        (component_id,),
-    )
-    rng = query("SELECT MIN(moved_on) lo, MAX(moved_on) hi FROM STOCK_MOVEMENT", one=True)
-    if not rng or not rng["lo"]:
-        return []
-    have = {r["m"]: float(r["q"]) for r in rows}
-    out, y, m = [], rng["lo"].year, rng["lo"].month
-    while (y, m) <= (rng["hi"].year, rng["hi"].month):
-        key = f"{y:04d}-{m:02d}-01"
-        out.append((date(y, m, 1), have.get(key, 0.0)))
-        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-    return out
 
 
 def next_month(d):
@@ -36,11 +24,9 @@ def next_month(d):
 
 
 def is_spike_month(month, deadlines):
-    """True if any deadline lies within 14 days of this month (same rule as the SP)."""
-    from datetime import timedelta
-    start = month - timedelta(days=14)
+    """True if a deadline falls in this month or up to 14 days after it ends (same rule as the SP)."""
     end = next_month(month) - timedelta(days=1) + timedelta(days=14)
-    return any(start <= d <= end for d in deadlines)
+    return any(month <= d <= end for d in deadlines)
 
 
 def moving_average(values, window=3):
@@ -65,26 +51,71 @@ def mae(actual, predicted):
     return round(sum(abs(a - p) for a, p in pairs) / len(pairs), 2) if pairs else None
 
 
-def forecast_component(component_id, deadlines):
-    series = monthly_usage(component_id)
-    months = [m for m, _ in series]
-    actual = [q for _, q in series]
-    spikes = [is_spike_month(m, deadlines) for m in months + [next_month(months[-1])]] if months else []
+def learned_factors(usage, bases, spikes):
+    """factor[i] for month i, learned only from seasonal months BEFORE i.
 
-    def seasonal(fc):
-        return [None if v is None else round(v * (SEASONAL_FACTOR if s else 1), 1) for v, s in zip(fc, spikes)]
+    It is the median of actual / unadjusted forecast over all components, so one
+    component with an unusual month cannot distort it.
+    """
+    factors, ratios, seen = [], [], 0
+    n_complete = len(spikes) and len(next(iter(usage.values()), []))
+    for i in range(len(spikes)):
+        if seen >= MIN_SEASONAL_MONTHS:
+            factors.append(round(min(FACTOR_RANGE[1], max(FACTOR_RANGE[0], median(ratios))), 2))
+        else:
+            factors.append(DEFAULT_FACTOR)
+        if spikes[i] and i < n_complete:
+            new = [usage[c][i] / bases[c][i] for c in usage if i >= 3 and bases[c][i]]
+            ratios += new
+            seen += bool(new)
+    return factors
 
-    ma = seasonal(moving_average(actual))
-    es = seasonal(exp_smoothing(actual))
-    return {
-        "labels": [m.strftime("%b %Y") for m in months] + ([next_month(months[-1]).strftime("%b %Y")] if months else []),
-        "actual": actual + [None],
-        "ma": ma,
-        "es": es,
-        "spikes": spikes,
-        "ma_next": ma[-1] if ma else None,
-        "es_next": es[-1] if es else None,
-        "next_spike": spikes[-1] if spikes else False,
-        "ma_mae": mae(actual, ma[:-1]),
-        "es_mae": mae(actual, es[:-1]),
-    }
+
+def forecast_all(today=None):
+    """Forecast every component. Returns {component_id: {...series, next-month values, MAE}}."""
+    today = today or date.today()
+    comps = [r["component_id"] for r in query("SELECT component_id FROM COMPONENT")]
+    rng = query("SELECT MIN(moved_on) lo, MAX(moved_on) hi FROM STOCK_MOVEMENT", one=True)
+    deadlines = [r["deadline_date"] for r in query("SELECT deadline_date FROM PROJECT")]
+    this_month = today.replace(day=1)
+    months, future = [], []
+    if rng["lo"]:
+        m, target = rng["lo"].replace(day=1), next_month(rng["hi"].replace(day=1))
+        while m <= target:
+            (months if m < min(target, this_month) else future).append(m)
+            m = next_month(m)
+    index = {m: i for i, m in enumerate(months)}
+    usage = {c: [0.0] * len(months) for c in comps}
+    for r in query("SELECT component_id, YEAR(moved_on) y, MONTH(moved_on) m, SUM(qty) q FROM v_demand "
+                   "GROUP BY component_id, YEAR(moved_on), MONTH(moved_on)"):
+        i = index.get(date(r["y"], r["m"], 1))
+        if i is not None:
+            usage[r["component_id"]][i] = float(r["q"])
+
+    spikes = [is_spike_month(m, deadlines) for m in months + future]
+
+    def seasonal(method):
+        # beyond the last complete month there is nothing new to learn from, so its value is carried forward
+        base = {}
+        for c in comps:
+            f = method(usage[c])
+            base[c] = f + [f[-1]] * (len(future) - 1) if future else []
+        factors = learned_factors(usage, base, spikes)
+        adjusted = {c: [None if v is None else round(v * (f if s else 1), 1)
+                        for v, s, f in zip(base[c], spikes, factors)] for c in comps}
+        return adjusted, factors[-1] if factors and spikes[-1] else None
+
+    ma, ma_factor = seasonal(moving_average)
+    es, es_factor = seasonal(exp_smoothing)
+    last = lambda series: series[-1] if series else None
+    return {c: {
+        "labels": [m.strftime("%b %Y") for m in months + future],
+        "month": last(future),
+        "last_complete": last(months),
+        "actual": usage[c] + [None] * len(future),
+        "ma": ma[c], "es": es[c], "spikes": spikes,
+        "ma_next": last(ma[c]), "es_next": last(es[c]),
+        "ma_factor": ma_factor, "es_factor": es_factor,
+        "next_spike": bool(last(spikes)),
+        "ma_mae": mae(usage[c], ma[c]), "es_mae": mae(usage[c], es[c]),
+    } for c in comps}
