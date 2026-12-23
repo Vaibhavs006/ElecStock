@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% from "_form.html" import csrf, inv, err %}{% import "_ui.html" as ui with context %}{% block title %}QR labels{% endblock %}
+{% block sub %}<p class="no-print">Stick one on each drawer. Scanning it opens the take-out form for that part.</p>{% endblock %}
+{% block actions %}<button class="btn btn-primary no-print" type="button" data-print>Print</button>{% endblock %}
+{% block content %}
+{% if local %}<div class="alert alert-warning no-print"><div>These codes only work on this computer. To use them from a phone, restart the app with <code>HOST=0.0.0.0</code> and <code>PUBLIC_URL=http://&lt;this computer's Wi-Fi address&gt;:5050</code>, then print.</div></div>{% endif %}
+<div class="labels">{% for c in components %}<div class="qr-label"><img class="qr" src="{{ url_for('component_qr', component_id=c.component_id) }}" alt="QR code for {{ c.part_number }}"><strong class="mono">{{ c.part_number }}</strong><span class="muted">{{ c.name }}</span></div>{% endfor %}</div>
+{% endblock %}

@@ -921,6 +921,25 @@ def component_photo(part_number):
 
 
 # ---------------------------------------------------------------- QR codes
+@app.route("/components/<int:component_id>/qr.svg")
+@login_required
+def component_qr(component_id):
+    query("SELECT 1 FROM COMPONENT WHERE component_id=%s", (component_id,), one=True) or abort(404)
+    # PUBLIC_URL is the address a phone can reach, e.g. http://192.168.1.20:5050
+    base = (os.getenv("PUBLIC_URL") or request.host_url).rstrip("/")
+    out = io.BytesIO()
+    segno.make(base + url_for("movements", component_id=component_id), error="m").save(out, kind="svg", scale=4)
+    return Response(out.getvalue(), mimetype="image/svg+xml")
+
+
+@app.route("/labels")
+@login_required
+def labels():
+    local = not os.getenv("PUBLIC_URL") and request.host.split(":")[0] in ("127.0.0.1", "localhost")
+    return render_template("labels.html", local=local,
+                           components=query("SELECT component_id, part_number, name FROM COMPONENT ORDER BY part_number"))
+
+
 @login_required
 def component_detail(component_id):
     c = query("SELECT * FROM v_current_stock WHERE component_id=%s", (component_id,), one=True) or abort(404)
