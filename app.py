@@ -565,6 +565,35 @@ def movements():
         stock_map=stock, errors=errors, form=form, recent=movement_rows(limit=10), today=date.today())
 
 
+@app.route("/history")
+@login_required
+def history():
+    where, params = ["1=1"], []
+
+    def add(sql, value):
+        if value:
+            where.append(sql)
+            params.append(value)
+    add("m.component_id=%s", request.args.get("component_id", type=int))
+    add("m.project_id=%s", request.args.get("project_id", type=int))
+    kind = request.args.get("kind")
+    if kind in ("OUT", "IN"):
+        where.append("m.status='OK' AND m.transfer_id IS NULL")
+        add("m.type=%s", kind)
+    elif kind == "transfer":
+        where.append("m.transfer_id IS NOT NULL")
+    elif kind == "rejected":
+        where.append("m.status='REJECTED'")
+    add("m.moved_on>=%s", day_arg("from"))
+    add("m.moved_on<=%s", day_arg("to"))
+    sql = " AND ".join(where)
+    pg = page_of(query(f"SELECT COUNT(*) n FROM STOCK_MOVEMENT m WHERE {sql}", params, one=True)["n"], 25)
+    return render_template("history.html", rows=movement_rows(sql, params, pg["size"], pg["offset"]), pg=pg,
+                           components=query("SELECT component_id, part_number FROM COMPONENT ORDER BY part_number"),
+                           projects=query("SELECT project_id, name FROM PROJECT ORDER BY name"))
+
+
+# ---------------------------------------------------------------- locations & transfers
 
 
 # ---------------------------------------------------------------- purchase orders
