@@ -12,6 +12,10 @@ ElecStock tracks every part that comes into and goes out of a college electronic
 
 Built as a DBMS course project (CD252IA, RV College of Engineering). The database itself enforces the rules through constraints, triggers, views, a stored procedure and least-privilege accounts.
 
+[![Watch the 30-second demo](docs/demo.jpg)](docs/demo.mp4)
+
+**[▶ Watch the 30-second demo](docs/demo.mp4)** (with sound)
+
 ![Dashboard](screenshots/report/B02_dashboard.png)
 
 ---
